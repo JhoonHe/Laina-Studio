@@ -1,7 +1,7 @@
 ---
 id: T-006
 titulo: Proveedores TTS Kokoro local y Edge TTS opcional
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
