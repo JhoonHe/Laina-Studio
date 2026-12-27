@@ -1,7 +1,7 @@
 ---
 id: T-014
 titulo: Endpoints REST de la cola persistente de trabajos (/jobs)
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---

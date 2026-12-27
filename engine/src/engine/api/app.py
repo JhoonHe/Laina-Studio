@@ -6,8 +6,8 @@
   ``checkpoint_wal(engine)`` + ``engine.dispose()`` al cerrar;
 - manejadores uniformes de error (``ErrorResponse``);
 - los routers de sistema (``/health``, ``/shutdown``), catálogo (``/catalog``),
-  proyectos (``/projects``), escenas (``/projects/{id}/scenes``) y WebSocket
-  (``/ws/events``);
+  proyectos (``/projects``), escenas (``/projects/{id}/scenes``), trabajos
+  (``/jobs``) y WebSocket (``/ws/events``);
 - inyección opcional de ``Settings``, ``EventBus``, motor SQLAlchemy, worker y
   hook de cierre de Uvicorn para pruebas.
 
@@ -30,6 +30,7 @@ from engine.api.errors import register_exception_handlers
 from engine.api.events import EventBus
 from engine.api.routes.catalog import router as catalog_router
 from engine.api.routes.events import router as events_router
+from engine.api.routes.jobs import router as jobs_router
 from engine.api.routes.projects import router as projects_router
 from engine.api.routes.scenes import router as scenes_router
 from engine.api.routes.system import router as system_router
@@ -104,6 +105,7 @@ def create_app(
     app.include_router(catalog_router)
     app.include_router(projects_router)
     app.include_router(scenes_router)
+    app.include_router(jobs_router)
     app.include_router(events_router)
     return app
 
