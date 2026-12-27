@@ -1,7 +1,7 @@
 ---
 id: T-013
 titulo: Endpoints REST de proyectos y edición validada de escenas
-estado: pendiente
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---
