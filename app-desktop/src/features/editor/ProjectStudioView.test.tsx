@@ -358,7 +358,7 @@ describe('ProjectStudioView — editor de guion, escenas y catálogo', () => {
     expect(
       screen.getByText('scene.composition.card.color: token de color inexistente'),
     ).toBeInTheDocument();
-    expect(screen.getByText('Borrador sin guardar')).toBeInTheDocument();
+    expect(screen.getAllByText('Borrador sin guardar').length).toBeGreaterThan(0);
     expect(router.scenes[0].narration).toBe('Narración original');
   });
 

@@ -1,7 +1,7 @@
 ---
 id: T-021
 titulo: Shell principal, gestión de proyectos y diagnóstico /health
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---

@@ -4,6 +4,8 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { useStudio } from '../../state/StudioContext';
 import type { JobType } from '../../types/job.generated';
 import type { Scene } from '../../types/storyboard.generated';
+import { JobQueuePanel } from '../jobs/JobQueuePanel';
+import { PreviewPanel } from '../preview/PreviewPanel';
 import { isSceneDirty } from './catalog';
 import { SceneEditorPanel } from './SceneEditorPanel';
 import { SceneListPanel } from './SceneListPanel';
@@ -218,23 +220,18 @@ export function ProjectStudioView({ preview, jobQueue }: ProjectStudioViewProps 
 
         <aside aria-label="Vista previa">
           {preview ?? (
-            <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/50 p-4 text-sm text-slate-400">
-              <h3 className="text-sm font-semibold text-slate-200">Vista previa</h3>
-              <p className="mt-1">
-                El reproductor con el borrador en vivo se integrará en este panel.
-              </p>
-            </div>
+            <PreviewPanel
+              project={project}
+              scenes={scenes}
+              selectedSceneId={selectedSceneId}
+              draftScene={selectedDraft}
+            />
           )}
         </aside>
       </div>
 
       <section aria-label="Cola de trabajos">
-        {jobQueue ?? (
-          <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/50 p-4 text-sm text-slate-400">
-            <h3 className="text-sm font-semibold text-slate-200">Cola de trabajos</h3>
-            <p className="mt-1">El progreso en tiempo real de los trabajos aparecerá aquí.</p>
-          </div>
-        )}
+        {jobQueue ?? <JobQueuePanel />}
       </section>
     </section>
   );

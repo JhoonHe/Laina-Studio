@@ -1,7 +1,7 @@
 ---
 id: T-022
 titulo: Editor de guion, escenas y composición validada por catálogo
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---
