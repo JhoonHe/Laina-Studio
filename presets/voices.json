@@ -1,0 +1,87 @@
+{
+  "schema_version": "1.0.0",
+  "selected": {
+    "provider": "kokoro",
+    "voiceId": "ef_dora",
+    "speed": 1.0
+  },
+  "kokoro": {
+    "engine": "kokoro-onnx",
+    "tested_version": "0.7.0",
+    "device": "cpu",
+    "onnx_providers": [
+      "CPUExecutionProvider"
+    ],
+    "models_dir_env": "LAINA_MODELS_DIR",
+    "model_file": "kokoro-v1.0.onnx",
+    "voices_file": "voices-v1.0.bin",
+    "language": "es",
+    "espeak_language": "es",
+    "sample_rate": 24000,
+    "format": "wav_pcm_s16le_mono",
+    "espeak_ng": {
+      "status": "bundled_espeakng_loader",
+      "external_cli_required": false,
+      "tested_loader_version": "0.2.4",
+      "note": "kokoro-onnx 0.7.x incluye espeakng-loader (espeak-ng.dll + espeak-ng-data); si se instala espeak-ng externo en Windows puede usarse vía PHONEMIZER_ESPEAK_LIBRARY."
+    }
+  },
+  "candidates": {
+    "ef_dora": {
+      "gender": "femenina",
+      "language": "es",
+      "duration_sec": 36.005,
+      "synthesis_sec": 11.746,
+      "rtf": 0.326,
+      "peak": 0.795,
+      "rms": 0.0645,
+      "asr_wer_reference": 0.031,
+      "selected": true
+    },
+    "em_alex": {
+      "gender": "masculina",
+      "language": "es",
+      "duration_sec": 36.026,
+      "synthesis_sec": 11.499,
+      "rtf": 0.319,
+      "peak": 0.677,
+      "rms": 0.0702,
+      "asr_wer_reference": 0.042,
+      "selected": false
+    },
+    "em_santa": {
+      "gender": "masculina",
+      "language": "es",
+      "duration_sec": 35.791,
+      "synthesis_sec": 11.258,
+      "rtf": 0.315,
+      "peak": 0.8154,
+      "rms": 0.0721,
+      "asr_wer_reference": 0.042,
+      "selected": false
+    }
+  },
+  "alternatives": {
+    "edge_tts": {
+      "provider": "edge_tts",
+      "allowed": "solo pruebas o uso personal",
+      "default": false
+    },
+    "piper_fallback": {
+      "provider": "piper",
+      "engine": "piper-tts",
+      "device": "cpu",
+      "recommended_voices": [
+        "es_MX-ald-medium",
+        "es_ES-davefx-medium"
+      ],
+      "license": "MIT (auditar el empaquetado de espeak-ng/piper-phonemize en Fase 4)",
+      "activate_when": "La calidad de Kokoro en español no resulte aceptable en escucha humana o exista bloqueo de licencia GPLv3 para distribuir phonemizer/espeak-ng."
+    }
+  },
+  "evaluation": {
+    "script": "engine/scripts/test_kokoro_es.py",
+    "report_doc": "docs/voice-evaluation.md",
+    "date": "2026-12-26"
+  }
+}
