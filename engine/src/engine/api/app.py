@@ -26,6 +26,7 @@ from fastapi import FastAPI
 from sqlalchemy import Engine
 from starlette.concurrency import run_in_threadpool
 
+from engine.api.dependencies import ProviderFactory
 from engine.api.errors import register_exception_handlers
 from engine.api.events import EventBus
 from engine.api.routes.catalog import router as catalog_router
@@ -43,6 +44,7 @@ from engine.db.session import (
     get_db_url,
     run_migrations,
 )
+from engine.workers.job_worker import JobWorker
 
 
 def create_app(
@@ -76,9 +78,30 @@ def create_app(
         app.state.session_factory = session_factory
         app.state.project_repo = ProjectRepository(session_factory)
         app.state.job_repo = JobRepository(session_factory)
+
+        worker = app.state.job_worker
+        owns_worker = worker is None
+        if owns_worker:
+            factory = ProviderFactory(
+                settings=cfg,
+                catalog_path=app.state.catalog_path,
+            )
+            worker = JobWorker(
+                job_repo=app.state.job_repo,
+                project_repo=app.state.project_repo,
+                bus=resolved_bus,
+                provider_factory=factory,
+                settings=cfg,
+            )
+            app.state.job_worker = worker
+        if owns_worker:
+            await worker.start()
         try:
             yield
         finally:
+            if owns_worker:
+                with suppress(Exception):
+                    await worker.stop()
             with suppress(Exception):
                 checkpoint_wal(engine)
             with suppress(Exception):
