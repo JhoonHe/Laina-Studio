@@ -41,11 +41,19 @@ def make_settings(tmp_path: Path) -> Settings:
 
 
 def make_app(tmp_path: Path, **kwargs: Any):
-    return create_app(settings=kwargs.pop("settings", None) or make_settings(tmp_path), **kwargs)
+    settings = kwargs.pop("settings", None) or make_settings(tmp_path)
+    kwargs.setdefault("job_worker", FakeWorker())
+    return create_app(settings=settings, **kwargs)
 
 
 class FakeWorker:
-    """Worker falso con ``wake`` y ``request_cancel`` observables."""
+    """Worker falso con ``wake`` y ``request_cancel`` observables.
+
+    Tambien se inyecta por defecto en ``make_app`` para que ninguna prueba de
+    los endpoints REST arranque un ``JobWorker`` real en segundo plano.
+    """
+
+    gpu_busy = False
 
     def __init__(self) -> None:
         self.wake_calls = 0

@@ -69,6 +69,15 @@ def make_settings(tmp_path: Path, *, token: str | None = TOKEN) -> Settings:
     return Settings(**kwargs)
 
 
+class StubWorker:
+    """Worker inerte para pruebas de solo lectura (sin bucle en segundo plano)."""
+
+    gpu_busy = False
+
+    async def stop(self) -> None:
+        return None
+
+
 def make_app(
     tmp_path: Path,
     *,
@@ -76,6 +85,7 @@ def make_app(
     **kwargs: Any,
 ) -> FastAPI:
     settings = kwargs.pop("settings", None) or make_settings(tmp_path, token=token)
+    kwargs.setdefault("job_worker", StubWorker())
     return create_app(settings=settings, **kwargs)
 
 

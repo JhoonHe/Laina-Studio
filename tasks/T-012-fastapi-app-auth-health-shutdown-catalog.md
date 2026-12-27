@@ -1,7 +1,7 @@
 ---
 id: T-012
 titulo: Núcleo FastAPI, autenticación, /health, /shutdown, /catalog y puerto dinámico
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---
