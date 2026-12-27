@@ -3,6 +3,7 @@ node_modules/
 render/out/
 dist/
 *.tsbuildinfo
+.remotion/
 
 # Python
 __pycache__/
