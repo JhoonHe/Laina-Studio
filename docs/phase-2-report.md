@@ -2,7 +2,7 @@
 
 - **Tarea:** `T-016` — Pruebas E2E de Fase 2, conformidad OpenAPI y recuperación tras reinicio
 - **Fecha:** 2026-12-26
-- **Estado:** implementación y verificación completas (`en_revision`).
+- **Estado:** implementación y verificación completas (`hecha`).
 
 ---
 
@@ -33,8 +33,10 @@ criterio de aceptación de la Fase 2 (`SPEC_Laina.md` §10):
    `schema_version: "1.0.0"`, `additionalProperties: false` y
    `event.schema.json` en cada evento emitido.
 
-No se modificó código de producción ni contratos: el alcance se limita a la
-prueba de integración y a este informe.
+Tras cerrar el hallazgo de `artifacts` (§4), el contrato `contracts/job.schema.json`
+declara el campo como nullable (`anyOf: [JobArtifacts, null]`), se regeneraron los
+tipos TypeScript derivados y la validación de respuestas HTTP es estrictamente
+conforme al contrato, sin tolerancias temporales a `null`.
 
 ---
 
@@ -42,9 +44,15 @@ prueba de integración y a este informe.
 
 | Archivo | Cambio |
 | --- | --- |
-| `engine/tests/test_phase2_integration.py` | **Creado.** Suite E2E de Fase 2, conformidad OpenAPI/JSON Schema y recuperación tras reinicio (5 pruebas). |
-| `docs/phase-2-report.md` | **Creado.** Este informe con diseño, hallazgos y resultados reales de verificación. |
-| `tasks/T-016-pruebas-integracion-fase-2-y-recuperacion-reinicio.md` | **Modificado solo en frontmatter YAML:** `estado: pendiente` → `en_curso` → `en_revision`. |
+| `contracts/job.schema.json` | **Modificado.** `artifacts` pasa de `$ref` no nullable a `anyOf: [JobArtifacts, null]` con `default: null`, coherente con los demás campos opcionales anulables del esquema. |
+| `render/src/types/job.generated.ts` | **Regenerado.** `artifacts?: JobArtifacts \| null`. |
+| `render/src/types/api.generated.ts` | **Regenerado.** `artifacts: JobArtifacts \| null` en el esquema `Job` de OpenAPI. |
+| `engine/tests/test_phase2_integration.py` | **Creado y ajustado.** Suite E2E de Fase 2, conformidad OpenAPI/JSON Schema y recuperación tras reinicio (5 pruebas); se eliminó la tolerancia temporal a `null` opcional para validar respuestas con la misma estrictez que los eventos. |
+| `docs/phase-2-report.md` | **Creado y actualizado.** Este informe con diseño, hallazgo resuelto y resultados reales de verificación. |
+| `tasks/T-016-pruebas-integracion-fase-2-y-recuperacion-reinicio.md` | **Modificado solo en frontmatter YAML:** `estado: pendiente` → `en_curso` → `en_revision` → `hecha`. |
+
+`engine/src/engine/core/models/job.py` se regeneró con `datamodel-codegen` sin
+cambios de contenido (ya exponía `artifacts: JobArtifacts | None = None`).
 
 ---
 
@@ -88,21 +96,29 @@ Pydantic generado `engine.core.models.event.Event`.
 
 ---
 
-## 4. Hallazgo de contrato detectado
+## 4. Hallazgo de contrato detectado y resuelto
 
-`contracts/job.schema.json` define la propiedad opcional `artifacts` con
+`contracts/job.schema.json` definía la propiedad opcional `artifacts` con
 `$ref: "#/$defs/JobArtifacts"` (tipo `object`) sin rama `null`. Sin embargo, el
-DTO generado `Job` (`engine/core/models/job.py`) serializa `"artifacts": null`
-cuando el trabajo aún no tiene artefactos (por ejemplo al encolarse), tal como
-se observa en `POST /jobs` y `GET /jobs/{id}` antes de completar.
+DTO generado `Job` (`engine/src/engine/core/models/job.py`) serializaba
+`"artifacts": null` cuando el trabajo aún no tenía artefactos (por ejemplo al
+encolarse), tal como se observa en `POST /jobs` y `GET /jobs/{id}` antes de
+completar. La suite toleraba temporalmente `null` en propiedades opcionales no
+requeridas únicamente en respuestas HTTP.
 
-Para no modificar `contracts/` ni código de producción fuera del alcance de
-`T-016`, el validador de **respuestas HTTP** tolera `null` únicamente en
-propiedades opcionales no requeridas (los campos requeridos y las propiedades
-adicionales siguen siendo estrictos), y los eventos se validan de forma
-estricta. Se recomienda como tarea de contrato posterior declarar
-`artifacts` como `anyOf: [JobArtifacts, null]` en `job.schema.json` (o excluir
-`None` al serializar `Job`), y retirar entonces esta tolerancia.
+**Resolución aplicada:** se declaró `artifacts` como
+`anyOf: [JobArtifacts, null]` con `default: null` en `contracts/job.schema.json`,
+siguiendo el mismo patrón ya usado por `oom_fallback_profile`, `error` y
+`scene_ids`, y coherente con el DTO Pydantic y la columna nullable
+`artifacts_json` de SQLite. Se regeneraron los tipos derivados
+(`render/src/types/job.generated.ts` y `render/src/types/api.generated.ts`) con
+el codegen del proyecto; no fue necesario modificar código de producción ni
+serialización de rutas.
+
+Se retiró por completo `allow_optional_null` del validador de
+`engine/tests/test_phase2_integration.py`: las respuestas HTTP, los eventos y los
+cuerpos de error se validan ahora estrictamente contra los JSON Schema/OpenAPI,
+sin aceptar `null` fuera del contrato.
 
 ---
 
@@ -118,7 +134,7 @@ uv run pytest tests/test_phase2_integration.py -v
 Resultado:
 
 ```text
-5 passed in 4.64s
+5 passed in 4.34s
 ```
 
 ```powershell
@@ -129,7 +145,7 @@ uv run pytest -q
 Resultado:
 
 ```text
-192 passed in 25.95s
+192 passed in 23.88s
 ```
 
 - Suite previa de Fase 1 + Fase 2: **187 pruebas**, sin regresiones.
@@ -146,5 +162,7 @@ Criterios confirmados:
   y transcripción que omite escenas con subtítulos persistidos.
 - Todos los eventos emitidos (bus y WebSocket real) cumplen
   `event.schema.json` con `seq` monótono creciente.
-- Las respuestas HTTP y rutas/métodos cumplen `contracts/openapi.yaml` con
-  `schema_version: "1.0.0"` y `additionalProperties: false`.
+- Las respuestas HTTP y rutas/métodos cumplen estrictamente
+  `contracts/openapi.yaml` con `schema_version: "1.0.0"`,
+  `additionalProperties: false` y sin tolerancias a `null` fuera de contrato;
+  `artifacts` es nullable explícitamente en `contracts/job.schema.json`.

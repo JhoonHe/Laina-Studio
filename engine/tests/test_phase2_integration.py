@@ -169,8 +169,6 @@ def _validate_schema(
     current_doc: Any,
     current_dir: Path,
     path: str = "$",
-    *,
-    allow_optional_null: bool = False,
 ) -> None:
     if schema is True:
         return
@@ -189,7 +187,6 @@ def _validate_schema(
             doc,
             directory,
             path,
-            allow_optional_null=allow_optional_null,
         )
         return
 
@@ -203,7 +200,6 @@ def _validate_schema(
                     current_doc,
                     current_dir,
                     path,
-                    allow_optional_null=allow_optional_null,
                 )
                 break
             except ContractViolation as exc:
@@ -224,7 +220,6 @@ def _validate_schema(
                     current_doc,
                     current_dir,
                     path,
-                    allow_optional_null=allow_optional_null,
                 )
                 matches += 1
             except ContractViolation:
@@ -295,7 +290,6 @@ def _validate_schema(
                     current_doc,
                     current_dir,
                     f"{path}[{index}]",
-                    allow_optional_null=allow_optional_null,
                 )
 
     if isinstance(instance, dict):
@@ -306,18 +300,12 @@ def _validate_schema(
                 raise ContractViolation(f"{path}: falta propiedad requerida '{key}'")
         for key, value in instance.items():
             if key in properties:
-                # Los DTOs Pydantic serializan ``None`` en campos opcionales con
-                # default (p. ej. ``Job.artifacts``); se tolera como ausencia en
-                # respuestas sin relajar campos requeridos ni propiedades extra.
-                if allow_optional_null and value is None and key not in required:
-                    continue
                 _validate_schema(
                     value,
                     properties[key],
                     current_doc,
                     current_dir,
                     _format_path(path, key),
-                    allow_optional_null=allow_optional_null,
                 )
                 continue
             additional = schema.get("additionalProperties", True)
@@ -332,7 +320,6 @@ def _validate_schema(
                     current_doc,
                     current_dir,
                     _format_path(path, key),
-                    allow_optional_null=allow_optional_null,
                 )
 
 
@@ -389,7 +376,6 @@ def _assert_extra_property_rejected(
             doc,
             directory,
             "$",
-            allow_optional_null=True,
         )
     except ContractViolation:
         return
@@ -429,7 +415,6 @@ def validate_openapi_response_body(
         openapi,
         CONTRACTS_DIR,
         "$",
-        allow_optional_null=True,
     )
     resolved, _doc, _directory = _deref_schema(schema, openapi, CONTRACTS_DIR)
     if isinstance(resolved, dict):

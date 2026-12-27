@@ -862,8 +862,11 @@ export interface components {
              * @default null
              */
             oom_fallback_profile: components["schemas"]["FallbackProfile"] | null;
-            /** @description Rutas relativas al workspace de los artefactos producidos. */
-            artifacts?: components["schemas"]["JobArtifacts"];
+            /**
+             * @description Rutas relativas al workspace de los artefactos producidos.
+             * @default null
+             */
+            artifacts: components["schemas"]["JobArtifacts"] | null;
             /**
              * @description Detalle estructurado del error cuando status es failed.
              * @default null

@@ -93,7 +93,15 @@
       "description": "Perfil ligero aplicado tras un fallo de memoria de GPU o sistema."
     },
     "artifacts": {
-      "$ref": "#/$defs/JobArtifacts",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JobArtifacts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
       "description": "Rutas relativas al workspace de los artefactos producidos."
     },
     "error": {

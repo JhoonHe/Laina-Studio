@@ -64,7 +64,7 @@ export interface Job {
   /**
    * Rutas relativas al workspace de los artefactos producidos.
    */
-  artifacts?: JobArtifacts;
+  artifacts?: JobArtifacts | null;
   /**
    * Detalle estructurado del error cuando status es failed.
    */
