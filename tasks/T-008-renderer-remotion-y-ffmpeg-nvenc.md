@@ -1,7 +1,7 @@
 ---
 id: T-008
 titulo: Renderer Remotion v4 con soporte FFmpeg NVENC
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
