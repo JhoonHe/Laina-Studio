@@ -1,5 +1,6 @@
 import {bundle} from '@remotion/bundler';
-import {renderMedia, selectComposition} from '@remotion/renderer';
+import {renderMedia, selectComposition, RenderInternals} from '@remotion/renderer';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -11,7 +12,10 @@ import {fileURLToPath} from 'node:url';
  * composición con `selectComposition` y codifica el MP4 con `renderMedia`
  * usando `codec: 'h264'`, `chromeMode: 'headless-shell'`,
  * `hardwareAcceleration: 'if-possible'` y `videoBitrate` (nunca `crf` junto a
- * NVENC). Emite el progreso como JSON, una línea por evento, en stdout.
+ * NVENC). El render visual se hace sin audio (`muted`) y, al terminar, se
+ * multiplexa la pista de locución a partir de los WAV de cada escena
+ * (`scene.audio.path`) con el binario FFmpeg que trae `@remotion/renderer`.
+ * Emite el progreso como JSON, una línea por evento, en stdout.
  *
  * Invocación:
  *
@@ -28,7 +32,8 @@ import {fileURLToPath} from 'node:url';
  *       "chromeMode": "headless-shell",               // opcional
  *       "hardwareAcceleration": "if-possible",        // "if-possible" | "disable"
  *       "videoBitrate": "8M",                         // opcional
- *       "concurrency": 4                              // opcional (entero >= 1)
+ *       "concurrency": 4,                             // opcional (entero >= 1)
+ *       "audioBaseDir": "C:/.../run/audio"            // opcional (se infiere de outputPath)
  *     }
  *
  * Cada línea de stdout es un objeto JSON con `type`:
@@ -69,6 +74,7 @@ interface RenderRequest {
   hardwareAcceleration?: HardwareAcceleration | null;
   videoBitrate?: VideoBitrate | null;
   concurrency?: number | null;
+  audioBaseDir?: string | null;
 }
 
 interface ResolvedRequest {
@@ -81,6 +87,7 @@ interface ResolvedRequest {
   hardwareAcceleration: HardwareAcceleration;
   videoBitrate: VideoBitrate;
   concurrency: number;
+  audioBaseDir: string;
 }
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -138,6 +145,161 @@ function fail(code: string, message: string, gpu = false): never {
   throw new RenderFailure(code, gpu, message);
 }
 
+const FFMPEG_SAMPLE_RATE = 24000;
+const AUDIO_CODEC = 'aac';
+const AUDIO_BITRATE = '192k';
+
+interface SceneAudioRef {
+  path?: unknown;
+}
+
+interface StoryboardSceneRef {
+  durationSec?: unknown;
+  audio?: SceneAudioRef | null;
+}
+
+interface AudioMuxPlan {
+  inputs: string[];
+  filterGraph: string;
+}
+
+/**
+ * Resuelve el directorio base del audio de las escenas.
+ *
+ * Cada `scene.audio.path` es relativo a `<workspace>/audio/`. Si la petición no
+ * trae `audioBaseDir` explícito, se infiere de la convención del pipeline: el
+ * MP4 vive en `<workspace>/output/video.mp4` y los WAV en `<workspace>/audio/`.
+ */
+function resolveAudioBaseDir(request: RenderRequest, outputPath: string): string {
+  if (
+    typeof request.audioBaseDir === 'string' &&
+    request.audioBaseDir.trim().length > 0
+  ) {
+    return path.resolve(request.audioBaseDir);
+  }
+  return path.resolve(path.dirname(outputPath), '..', 'audio');
+}
+
+/**
+ * Construye el plan de multiplexado: la lista de WAV por escena y el grafo de
+ * filtros que coloca cada locución en su instante exacto dentro de la línea de
+ * tiempo (adelay + amix sin normalizar) y ajusta la pista a la duración del
+ * video (apad + atrim). Devuelve `null` si ninguna escena trae audio.
+ */
+function planAudioMux(
+  storyboard: Record<string, unknown>,
+  audioBaseDir: string,
+): AudioMuxPlan | null {
+  const fps =
+    typeof storyboard.fps === 'number' && storyboard.fps > 0
+      ? storyboard.fps
+      : 30;
+  const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
+
+  const entries: Array<{wavPath: string; delayMs: number}> = [];
+  let frameCursor = 0;
+
+  for (const rawScene of scenes) {
+    const scene = rawScene as StoryboardSceneRef;
+    const durationSec =
+      typeof scene.durationSec === 'number' && scene.durationSec > 0
+        ? scene.durationSec
+        : 0;
+    const sceneFrames = Math.max(1, Math.round(durationSec * fps));
+    const audio = scene.audio as SceneAudioRef | null | undefined;
+    if (audio && typeof audio.path === 'string' && audio.path.length > 0) {
+      const wavPath = path.isAbsolute(audio.path)
+        ? audio.path
+        : path.resolve(audioBaseDir, audio.path);
+      entries.push({
+        wavPath,
+        delayMs: Math.round((frameCursor / fps) * 1000),
+      });
+    }
+    frameCursor += sceneFrames;
+  }
+
+  if (entries.length === 0) {
+    return null;
+  }
+
+  const videoDurationSec = frameCursor / fps;
+  const filterParts = entries.map(
+    (entry, index) =>
+      `[${index}:a]aresample=${FFMPEG_SAMPLE_RATE},adelay=${entry.delayMs}:all=1[a${index}]`,
+  );
+  const mixLabels = entries.map((_, index) => `[a${index}]`).join('');
+  const filterGraph = [
+    ...filterParts,
+    `${mixLabels}amix=inputs=${entries.length}:normalize=0,apad=whole_dur=${videoDurationSec},atrim=0:${videoDurationSec}[aout]`,
+  ].join(';');
+
+  return {
+    inputs: entries.map((entry) => entry.wavPath),
+    filterGraph,
+  };
+}
+
+/**
+ * Multiplexa la pista de audio sobre el MP4 visual usando el binario FFmpeg que
+ * trae `@remotion/renderer` (cero rutas fijas y cero dependencias externas).
+ */
+function muxAudio(
+  ffmpegPath: string,
+  plan: AudioMuxPlan,
+  videoPath: string,
+): void {
+  const tempOutput = `${videoPath}.with-audio.mp4`;
+  const videoInputIndex = plan.inputs.length;
+  const args: string[] = ['-y', '-hide_banner', '-loglevel', 'error'];
+  for (const wavPath of plan.inputs) {
+    args.push('-i', wavPath);
+  }
+  args.push(
+    '-i', videoPath,
+    '-filter_complex', plan.filterGraph,
+    '-map', `${videoInputIndex}:v:0`,
+    '-map', '[aout]',
+    '-c:v', 'copy',
+    '-c:a', AUDIO_CODEC,
+    '-b:a', AUDIO_BITRATE,
+    tempOutput,
+  );
+
+  const result = spawnSync(ffmpegPath, args, {encoding: 'utf8'});
+  if (result.error) {
+    fail(
+      'RENDER_AUDIO_MUX_ERROR',
+      `No se pudo ejecutar FFmpeg para multiplexar el audio: ${result.error.message}`,
+    );
+  }
+  if (result.status !== 0) {
+    const detail = (result.stderr ?? '').trim();
+    fail(
+      'RENDER_AUDIO_MUX_ERROR',
+      `FFmpeg falló al multiplexar el audio${detail ? `: ${detail}` : ''}.`,
+    );
+  }
+
+  fs.rmSync(videoPath, {force: true});
+  fs.renameSync(tempOutput, videoPath);
+}
+
+/** Añade la pista de audio de las escenas al MP4 visual recién renderizado. */
+function muxSceneAudio(request: ResolvedRequest): void {
+  const plan = planAudioMux(request.storyboard, request.audioBaseDir);
+  if (plan === null) {
+    return;
+  }
+  const ffmpegPath = RenderInternals.getExecutablePath({
+    type: 'ffmpeg',
+    indent: false,
+    logLevel: 'error',
+    binariesDirectory: null,
+  });
+  muxAudio(ffmpegPath, plan, request.outputPath);
+}
+
 function readRequest(): RenderRequest {
   const requestPath = process.argv[2];
   if (!requestPath) {
@@ -188,9 +350,10 @@ function resolveRequest(request: RenderRequest): ResolvedRequest {
     }
   }
 
+  const outputPath = path.resolve(request.outputPath);
   return {
     storyboard,
-    outputPath: path.resolve(request.outputPath),
+    outputPath,
     entryPoint: request.entryPoint ?? DEFAULT_ENTRY_POINT,
     compositionId: resolveCompositionId(request),
     codec: request.codec ?? DEFAULT_CODEC,
@@ -199,6 +362,7 @@ function resolveRequest(request: RenderRequest): ResolvedRequest {
       request.hardwareAcceleration ?? DEFAULT_HARDWARE_ACCELERATION,
     videoBitrate: request.videoBitrate ?? DEFAULT_VIDEO_BITRATE,
     concurrency: request.concurrency ?? DEFAULT_CONCURRENCY,
+    audioBaseDir: resolveAudioBaseDir(request, outputPath),
   };
 }
 
@@ -250,6 +414,7 @@ async function render(): Promise<void> {
       videoBitrate: request.videoBitrate,
       concurrency: request.concurrency,
       overwrite: true,
+      muted: true,
       onProgress: ({renderedFrames, encodedFrames, progress, stitchStage}) => {
         emit({
           type: 'progress',
@@ -269,6 +434,19 @@ async function render(): Promise<void> {
       message,
       gpu,
     });
+    process.exitCode = 1;
+    return;
+  }
+
+  try {
+    muxSceneAudio(request);
+  } catch (err) {
+    if (err instanceof RenderFailure) {
+      emit({type: 'error', code: err.code, message: err.message, gpu: err.gpu});
+    } else {
+      const message = err instanceof Error ? err.message : String(err);
+      emit({type: 'error', code: 'RENDER_AUDIO_MUX_ERROR', message, gpu: false});
+    }
     process.exitCode = 1;
     return;
   }

@@ -1,0 +1,219 @@
+{
+  "schema_version": "1.0.0",
+  "id": "demo-30s",
+  "topic": "Cómo la curiosidad impulsa las ideas",
+  "title": "¿Por qué brillan las ideas?",
+  "language": "es",
+  "fps": 30,
+  "resolution": { "width": 1080, "height": 1920 },
+  "stylePack": "editorial",
+  "voice": { "provider": "kokoro", "voiceId": "em_santa", "speed": 1.0 },
+  "targetDurationSec": 30,
+  "scenes": [
+    {
+      "id": "escena-01",
+      "order": 0,
+      "narration": "Hoy hablamos de cómo la curiosidad impulsa las ideas y transforma lo cotidiano.",
+      "onScreenText": "¿Por qué brillan las ideas?",
+      "durationSec": 6.0,
+      "composition": {
+        "stylePack": "editorial",
+        "template": "vertical-explainer",
+        "character": "lumi",
+        "angle": "3/4",
+        "expression": "happy",
+        "pose": "wave",
+        "characterVariant": "hoodie",
+        "characterColorToken": "primary",
+        "props": [
+          {
+            "id": "lightbulb",
+            "variant": "spark",
+            "angle": "front",
+            "color": "highlight",
+            "slot": "prop-left"
+          },
+          {
+            "id": "megaphone",
+            "variant": "bold",
+            "angle": "side",
+            "color": "accent",
+            "slot": "prop-right"
+          }
+        ],
+        "card": {
+          "id": "headline-card",
+          "variant": "note",
+          "color": "primary",
+          "headline": "La curiosidad se entrena",
+          "body": "Preguntar mejor también es crear.",
+          "badge": "IDEA CLAVE"
+        }
+      }
+    },
+    {
+      "id": "escena-02",
+      "order": 1,
+      "narration": "Preguntar mejor es el primer paso para entender cualquier tema complejo.",
+      "onScreenText": "La pregunta clave",
+      "durationSec": 6.0,
+      "composition": {
+        "stylePack": "editorial",
+        "template": "vertical-explainer",
+        "character": "lumi",
+        "angle": "front",
+        "expression": "thinking",
+        "pose": "think",
+        "characterVariant": "classic",
+        "characterColorToken": "accent",
+        "props": [
+          {
+            "id": "lightbulb",
+            "variant": "classic",
+            "angle": "3/4",
+            "color": "highlight",
+            "slot": "prop-left"
+          },
+          {
+            "id": "megaphone",
+            "variant": "wave",
+            "angle": "side",
+            "color": "primary",
+            "slot": "prop-right"
+          }
+        ],
+        "card": {
+          "id": "headline-card",
+          "variant": "stat",
+          "color": "accent",
+          "headline": "Preguntar abre puertas",
+          "body": "Una buena pregunta vale más que una respuesta.",
+          "badge": "PASO 1"
+        }
+      }
+    },
+    {
+      "id": "escena-03",
+      "order": 2,
+      "narration": "Con un ejemplo sencillo verás por qué las preguntas abren puertas inesperadas.",
+      "onScreenText": "Un ejemplo sencillo",
+      "durationSec": 6.0,
+      "composition": {
+        "stylePack": "editorial",
+        "template": "vertical-explainer",
+        "character": "lumi",
+        "angle": "side",
+        "expression": "neutral",
+        "pose": "point",
+        "characterVariant": "hoodie",
+        "characterColorToken": "highlight",
+        "props": [
+          {
+            "id": "lightbulb",
+            "variant": "spark",
+            "angle": "front",
+            "color": "accent",
+            "slot": "prop-left"
+          },
+          {
+            "id": "megaphone",
+            "variant": "bold",
+            "angle": "3/4",
+            "color": "highlight",
+            "slot": "prop-right"
+          }
+        ],
+        "card": {
+          "id": "headline-card",
+          "variant": "note",
+          "color": "highlight",
+          "headline": "Ejemplo en acción",
+          "body": "Lo difícil se vuelve claro cuando se pregunta.",
+          "badge": "EJEMPLO"
+        }
+      }
+    },
+    {
+      "id": "escena-04",
+      "order": 3,
+      "narration": "Contar historias ilumina lo que sabemos y lo comparte con los demás.",
+      "onScreenText": "Contar ilumina",
+      "durationSec": 6.0,
+      "composition": {
+        "stylePack": "editorial",
+        "template": "vertical-explainer",
+        "character": "lumi",
+        "angle": "3/4",
+        "expression": "surprised",
+        "pose": "standing",
+        "characterVariant": "classic",
+        "characterColorToken": "primary",
+        "props": [
+          {
+            "id": "lightbulb",
+            "variant": "classic",
+            "angle": "side",
+            "color": "primary",
+            "slot": "prop-left"
+          },
+          {
+            "id": "megaphone",
+            "variant": "wave",
+            "angle": "front",
+            "color": "accent",
+            "slot": "prop-right"
+          }
+        ],
+        "card": {
+          "id": "headline-card",
+          "variant": "stat",
+          "color": "primary",
+          "headline": "Compartir ideas",
+          "body": "Lo que se cuenta se queda y se multiplica.",
+          "badge": "CLAVE"
+        }
+      }
+    },
+    {
+      "id": "escena-05",
+      "order": 4,
+      "narration": "Ahora ya conoces la idea clave: practica la curiosidad y compártela.",
+      "onScreenText": "Ponlo en práctica",
+      "durationSec": 6.0,
+      "composition": {
+        "stylePack": "editorial",
+        "template": "vertical-explainer",
+        "character": "lumi",
+        "angle": "front",
+        "expression": "happy",
+        "pose": "wave",
+        "characterVariant": "hoodie",
+        "characterColorToken": "accent",
+        "props": [
+          {
+            "id": "lightbulb",
+            "variant": "spark",
+            "angle": "front",
+            "color": "highlight",
+            "slot": "prop-left"
+          },
+          {
+            "id": "megaphone",
+            "variant": "bold",
+            "angle": "side",
+            "color": "primary",
+            "slot": "prop-right"
+          }
+        ],
+        "card": {
+          "id": "headline-card",
+          "variant": "note",
+          "color": "accent",
+          "headline": "Ponlo en práctica",
+          "body": "La curiosidad es el motor de las ideas.",
+          "badge": "RESUMEN"
+        }
+      }
+    }
+  ]
+}
