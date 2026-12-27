@@ -112,6 +112,8 @@ Todos los esquemas de `contracts/` utilizan **JSON Schema Draft 2020-12** u **Op
   ```
   (Repetir para `job.schema.json` y `event.schema.json`.)
 
+> **Nota sobre DTOs HTTP en FastAPI:** los esquemas de petición/respuesta en `engine/src/engine/api/schemas.py` **componen directamente** los modelos Pydantic v2 generados en `engine/src/engine/core/models/` (evitando la duplicación de clases y colisiones de enums que produce `datamodel-codegen` ante `$ref` externos en `contracts/openapi.yaml`). La conformidad exacta contra `openapi.yaml` se valida mediante pruebas automatizadas en Fase 2.
+
 ## 5. Sistema visual (Sección 13 del spec)
 
 Todo lo visual vive en `render/src/remotion/` organizado como prefabs reutilizables compartidos entre el render headless y `Remotion Player`:
@@ -162,6 +164,8 @@ Cada escena calcula un `contentHash` (SHA-256) de sus entradas relevantes:
 
 ## 7. Cola persistente y ciclo de vida de procesos en Windows
 
+> **Diseño detallado de Fase 2:** ver [`docs/phase-2-architecture.md`](./phase-2-architecture.md) para el esquema SQLite WAL, migraciones Alembic, contratos de endpoints FastAPI, `EventBus`/WebSocket `/ws/events` y recuperación del worker tras reinicio.
+
 - **Cola en SQLite (WAL):** SQLAlchemy 2 + Alembic. Al arrancar, cualquier trabajo en estado `running` huérfano por cierre abrupto se devuelve a `pending` (o se retoma desde la última fase con artefactos válidos).
 - **Supervisión desde Tauri v2 (Rust):**
   - El proceso padre Rust crea un **Windows Job Object** con `CreateJobObjectW`, aplica `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` con `SetInformationJobObject` (crate `windows-sys` o `windows`) y asigna el proceso hijo del motor con `AssignProcessToJobObject`.
@@ -181,7 +185,7 @@ Ninguna ruta absoluta ni clave de API se codifica en el repositorio.
 | `HF_HOME` | Caché de descargas de Hugging Face | Configurable (en este equipo, en disco `D:`) |
 | `GEMINI_API_KEY` | Clave de API de Gemini (o Windows Credential Manager) | Nunca en repo ni logs |
 | `LAINA_GEMINI_MODEL` | Identificador exacto de modelo Gemini Flash | Configurable en env / `presets/` |
-| `LAINA_ENGINE_PORT` | Puerto loopback dinámico asignado por Tauri | Ej. `8765` o asignado por SO |
+| `LAINA_ENGINE_PORT` | Puerto loopback dinámico asignado por Tauri (`0` = puerto efímero del SO) | Ej. `8765` o `0` |
 | `LAINA_SESSION_TOKEN` | Token aleatorio por sesión para REST y WS | Generado por Rust al arrancar |
 
 ## 9. Auditoría de viabilidad, licencias y riesgos (Secciones 0 y 12)
@@ -205,3 +209,5 @@ Verificación realizada contra documentación oficial antes de iniciar implement
 - **ADR-002 — Contratos en JSON Schema 2020-12 y OpenAPI 3.1:** una sola fuente de verdad en `contracts/` evita desincronización entre FastAPI (Pydantic v2), Remotion y la app Tauri (TypeScript).
 - **ADR-003 — `kokoro-onnx` en CPU por defecto:** elimina la dependencia pesada de PyTorch en Windows y deja los 8 GB de VRAM libres exclusivamente para Whisper y NVENC.
 - **ADR-004 — Subproceso efímero para Whisper y Job Object para el motor:** asegura liberación real de memoria CUDA en Windows y cero procesos huérfanos tras cierres o fallos de la interfaz.
+- **ADR-005 — DTOs HTTP componiendo modelos generados de `core/models/`:** se mantiene `datamodel-codegen` sobre los 3 JSON Schema de dominio y se validan los DTOs de `api/schemas.py` contra `contracts/openapi.yaml` en pruebas automatizadas, evitando la duplicación de clases y enums que genera `datamodel-codegen` ante `$ref` externos en OpenAPI.
+- **ADR-006 — SQLAlchemy 2 síncrono (SQLite WAL) y worker único secuencial (`max_workers = 1`):** se usa SQLite síncrono con `PRAGMA journal_mode=WAL`, Alembic y `engine.dispose()` al cerrar para estabilidad en Windows y PyInstaller, acoplado a un único worker en segundo plano que invoca `Pipeline` secuencialmente para proteger los 8 GB de VRAM y reanudar trabajos tras reinicio.
