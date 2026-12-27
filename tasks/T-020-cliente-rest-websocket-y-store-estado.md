@@ -1,7 +1,7 @@
 ---
 id: T-020
 titulo: Cliente REST, WebSocket en tiempo real y store de estado
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
