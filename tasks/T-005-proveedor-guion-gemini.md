@@ -1,7 +1,7 @@
 ---
 id: T-005
 titulo: Proveedor de guion con Gemini Flash y salida estructurada
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
