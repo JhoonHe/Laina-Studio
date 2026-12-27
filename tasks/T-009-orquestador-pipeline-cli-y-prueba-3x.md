@@ -1,7 +1,7 @@
 ---
 id: T-009
 titulo: Orquestador de pipeline por fases y CLI de prueba 3x
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
