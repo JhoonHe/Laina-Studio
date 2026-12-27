@@ -157,8 +157,11 @@ def build_pipeline(
     return Pipeline(
         script_provider=script_provider,
         tts_provider=KokoroTTSProvider(settings=settings),
-        transcriber=FasterWhisperTranscriber(settings=settings),
-        renderer=RemotionRenderer(),
+        transcriber=FasterWhisperTranscriber(
+            settings=settings,
+            audio_root=workspace,
+        ),
+        renderer=RemotionRenderer(audio_base_dir=workspace),
         workspace=workspace,
         validator=validator,
         on_event=on_event,
@@ -197,7 +200,9 @@ async def _run_render(args: argparse.Namespace) -> int:
 
     project_id = pristine.id
     base_workspace = (
-        Path(args.out) if args.out else (settings.laina_data_dir / "runs" / project_id)
+        Path(args.out).expanduser().resolve()
+        if args.out
+        else (settings.laina_data_dir / "runs" / project_id).expanduser().resolve()
     )
     vram_sampler = nvidia_smi_vram_used_mb if args.sample_vram else None
 

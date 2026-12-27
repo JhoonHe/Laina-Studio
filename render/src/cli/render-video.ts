@@ -33,7 +33,7 @@ import {fileURLToPath} from 'node:url';
  *       "hardwareAcceleration": "if-possible",        // "if-possible" | "disable"
  *       "videoBitrate": "8M",                         // opcional
  *       "concurrency": 4,                             // opcional (entero >= 1)
- *       "audioBaseDir": "C:/.../run/audio"            // opcional (se infiere de outputPath)
+ *       "audioBaseDir": "C:/.../run"                  // opcional (workspace; se infiere de outputPath)
  *     }
  *
  * Cada línea de stdout es un objeto JSON con `type`:
@@ -164,11 +164,13 @@ interface AudioMuxPlan {
 }
 
 /**
- * Resuelve el directorio base del audio de las escenas.
+ * Resuelve el workspace base de las rutas de audio.
  *
- * Cada `scene.audio.path` es relativo a `<workspace>/audio/`. Si la petición no
- * trae `audioBaseDir` explícito, se infiere de la convención del pipeline: el
- * MP4 vive en `<workspace>/output/video.mp4` y los WAV en `<workspace>/audio/`.
+ * Cada `scene.audio.path` es relativo al workspace del proyecto e incluye la
+ * subcarpeta `audio/` (por ejemplo `audio/escena-01-<hash>.wav`), tal como
+ * define `contracts/storyboard.schema.json`. Si la petición no trae
+ * `audioBaseDir` explícito, se infiere de la convención del pipeline: el MP4
+ * vive en `<workspace>/output/video.mp4`.
  */
 function resolveAudioBaseDir(request: RenderRequest, outputPath: string): string {
   if (
@@ -177,7 +179,7 @@ function resolveAudioBaseDir(request: RenderRequest, outputPath: string): string
   ) {
     return path.resolve(request.audioBaseDir);
   }
-  return path.resolve(path.dirname(outputPath), '..', 'audio');
+  return path.resolve(path.dirname(outputPath), '..');
 }
 
 /**

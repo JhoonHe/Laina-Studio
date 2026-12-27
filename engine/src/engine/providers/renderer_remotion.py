@@ -174,6 +174,7 @@ class RemotionRenderer:
         hardware_acceleration: str = DEFAULT_HARDWARE_ACCELERATION,
         video_bitrate: str = DEFAULT_VIDEO_BITRATE,
         concurrency: int = DEFAULT_CONCURRENCY,
+        audio_base_dir: str | Path | None = None,
         max_oom_retries: int = DEFAULT_MAX_OOM_RETRIES,
         runner: RenderRunner | None = None,
         timeout_sec: float = DEFAULT_TIMEOUT_SEC,
@@ -203,6 +204,11 @@ class RemotionRenderer:
         self._hardware_acceleration = hardware_acceleration
         self._video_bitrate = video_bitrate or DEFAULT_VIDEO_BITRATE
         self._concurrency = concurrency
+        self._audio_base_dir = (
+            Path(audio_base_dir).expanduser().resolve()
+            if audio_base_dir is not None and str(audio_base_dir).strip()
+            else None
+        )
         self._max_oom_retries = max_oom_retries
         self._timeout_sec = timeout_sec
         self._on_progress = on_progress
@@ -265,7 +271,7 @@ class RemotionRenderer:
         output_path: Path,
         profile: dict[str, Any],
     ) -> dict[str, Any]:
-        return {
+        request: dict[str, Any] = {
             "storyboard": storyboard.model_dump(mode="json"),
             "outputPath": str(output_path),
             "entryPoint": self._entry_point,
@@ -276,6 +282,9 @@ class RemotionRenderer:
             "videoBitrate": self._video_bitrate,
             "concurrency": profile["concurrency"],
         }
+        if self._audio_base_dir is not None:
+            request["audioBaseDir"] = str(self._audio_base_dir)
+        return request
 
     async def _invoke_runner(self, request: dict[str, Any]) -> dict[str, Any]:
         result = self._runner(request)

@@ -26,7 +26,9 @@ from engine.core.hashing import hash_audio
 from engine.core.models.event import Event
 from engine.core.models.storyboard import CaptionWord, SceneAudio, Storyboard
 from engine.core.pipeline import Pipeline, PipelineError
+from engine.providers.renderer_remotion import RemotionRenderer
 from engine.providers.script_mock import MockScriptProvider
+from engine.providers.transcriber_whisper import FasterWhisperTranscriber
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CATALOG_PATH = REPO_ROOT / "render" / "src" / "remotion" / "catalog.json"
@@ -169,6 +171,82 @@ def test_pipeline_from_storyboard_skips_script_generation(
 
     assert "script" not in log
     assert log[0].startswith("tts:")
+
+
+# -- rutas de audio ----------------------------------------------------
+
+
+class RelativePathTTSProvider:
+    """Imita a Kokoro: escribe en ``output_dir`` y devuelve ruta relativa a él."""
+
+    def __init__(self, log: list[str], *, absolute: bool = False) -> None:
+        self.log = log
+        self._absolute = absolute
+
+    async def synthesize(
+        self, *, scene: Any, voice: Any, output_dir: Path
+    ) -> SceneAudio:
+        self.log.append(f"tts:{scene.id}")
+        output_dir.mkdir(parents=True, exist_ok=True)
+        target = output_dir / f"{scene.id}.wav"
+        target.write_bytes(b"RIFF-placeholder")
+        return SceneAudio(
+            path=str(target) if self._absolute else target.name,
+            sampleRate=24_000,
+            durationSec=1.5,
+            contentHash=hash_audio(
+                narration=scene.narration,
+                provider="kokoro",
+                voice_id="em_santa",
+                speed=1.0,
+            ),
+        )
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_pipeline_normalizes_audio_path_and_transcriber_resolves_existing_file(
+    storyboard: Storyboard, tmp_path: Path, absolute: bool
+) -> None:
+    log: list[str] = []
+    requests: list[dict[str, Any]] = []
+
+    async def fake_runner(request: dict[str, Any]) -> dict[str, Any]:
+        requests.append(request)
+        return {"captions": [word.model_dump() for word in GOOD_WORDS]}
+
+    pipeline = Pipeline(
+        script_provider=RecordingScriptProvider(storyboard, log),
+        tts_provider=RelativePathTTSProvider(log, absolute=absolute),
+        transcriber=FasterWhisperTranscriber(
+            audio_root=tmp_path, worker_runner=fake_runner
+        ),
+        renderer=RecordingRenderer(log),
+        workspace=tmp_path,
+    )
+
+    result = run(pipeline.run(storyboard=storyboard, output_path=tmp_path / "output" / "video.mp4"))
+
+    assert len(requests) == len(result.storyboard.scenes)
+    for scene, request in zip(result.storyboard.scenes, requests, strict=True):
+        assert scene.audio is not None
+        assert scene.audio.path == f"audio/{scene.id}.wav"
+        assert "\\" not in scene.audio.path
+        disk_path = (tmp_path / scene.audio.path).resolve()
+        assert disk_path.is_file()
+        assert Path(request["audio_path"]).resolve() == disk_path
+        assert Path(request["audio_path"]).is_absolute()
+
+
+def test_renderer_receives_workspace_as_audio_base_dir(
+    storyboard: Storyboard, tmp_path: Path
+) -> None:
+    renderer = RemotionRenderer(audio_base_dir=tmp_path, runner=lambda _req: {"ok": True})
+    request = renderer._build_request(  # noqa: SLF001
+        storyboard,
+        tmp_path / "output" / "video.mp4",
+        {"hardware_acceleration": "if-possible", "concurrency": 4},
+    )
+    assert request["audioBaseDir"] == str(tmp_path.resolve())
 
 
 # -- persistencia y caché incremental ----------------------------------

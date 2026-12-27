@@ -36,7 +36,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from engine.core.catalog_validator import CatalogValidator
@@ -44,7 +44,7 @@ from engine.core.errors import LainaError
 from engine.core.interfaces import Renderer, ScriptProvider, TTSProvider, Transcriber
 from engine.core.models.event import Event, EventPayload, EventPhase, EventType
 from engine.core.models.job import FallbackProfile, JobPhase
-from engine.core.models.storyboard import Storyboard
+from engine.core.models.storyboard import SceneAudio, Storyboard
 
 # Peso de progreso global de cada fase sobre el rango [0, 1].
 PHASE_PROGRESS: dict[JobPhase, tuple[float, float]] = {
@@ -101,7 +101,7 @@ class Pipeline:
         self._tts_provider = tts_provider
         self._transcriber = transcriber
         self._renderer = renderer
-        self._workspace = Path(workspace)
+        self._workspace = Path(workspace).expanduser().resolve()
         self._validator = validator
         self._on_event = on_event
         self._vram_sampler = vram_sampler
@@ -197,6 +197,7 @@ class Pipeline:
                     voice=voice,
                     output_dir=audio_dir,
                 )
+                audio = self._normalize_audio_path(audio)
                 scene.audio = audio
                 scene.actualDurationSec = audio.durationSec
                 self._emit_scene(JobPhase.tts, scene, index, total)
@@ -220,6 +221,35 @@ class Pipeline:
                 self._emit_scene(JobPhase.transcribe, scene, index, total)
         self._persist_storyboard(storyboard)
         return storyboard
+
+    def _normalize_audio_path(self, audio: SceneAudio) -> SceneAudio:
+        """Deja ``SceneAudio.path`` relativo al workspace, con ``audio/`` incluido.
+
+        Los proveedores TTS devuelven la ruta relativa a su ``output_dir``
+        (``<workspace>/audio``), por lo que sin esta normalización el transcriptor
+        o el renderer perdían la subcarpeta ``audio/``. El resultado usa siempre
+        separadores ``/`` y es idempotente si la ruta ya es relativa al workspace.
+        """
+        raw = str(audio.path)
+        candidate = Path(raw)
+        if candidate.is_absolute():
+            try:
+                relative = candidate.resolve().relative_to(self._workspace)
+            except ValueError:
+                return audio.model_copy(update={"path": candidate.resolve().as_posix()})
+            relative_path = relative.as_posix()
+            return audio.model_copy(update={"path": relative_path})
+
+        normalized = PurePosixPath(raw.replace("\\", "/"))
+        parts = [part for part in normalized.parts if part not in ("", ".")]
+        if not parts or ".." in parts:
+            raise PipelineError(
+                f"Ruta de audio inválida para la escena: '{audio.path}'.",
+                code="PIPELINE_INVALID_AUDIO_PATH",
+            )
+        if parts[0] != "audio":
+            parts = ["audio", *parts]
+        return audio.model_copy(update={"path": "/".join(parts)})
 
     async def _run_render(
         self, storyboard: Storyboard, output_path: Path | None
