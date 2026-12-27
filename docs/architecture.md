@@ -165,6 +165,8 @@ Cada escena calcula un `contentHash` (SHA-256) de sus entradas relevantes:
 ## 7. Cola persistente y ciclo de vida de procesos en Windows
 
 > **Diseño detallado de Fase 2:** ver [`docs/phase-2-architecture.md`](./phase-2-architecture.md) para el esquema SQLite WAL, migraciones Alembic, contratos de endpoints FastAPI, `EventBus`/WebSocket `/ws/events` y recuperación del worker tras reinicio.
+>
+> **Diseño detallado y cierre de Fase 3:** ver [`docs/phase-3-architecture.md`](./phase-3-architecture.md) y [`docs/phase-3-report.md`](./phase-3-report.md) para la aplicación de escritorio Tauri v2 + React/Remotion Player en `app-desktop/`, conectada exclusivamente a la API local, con E2E del flujo completo contra el motor FastAPI real, streaming `Range`/`206` del MP4 y verificación de cierre limpio sin procesos huérfanos mediante `WindowsJobObject` (`KILL_ON_JOB_CLOSE`).
 
 - **Cola en SQLite (WAL):** SQLAlchemy 2 + Alembic. Al arrancar, cualquier trabajo en estado `running` huérfano por cierre abrupto se devuelve a `pending` (o se retoma desde la última fase con artefactos válidos).
 - **Supervisión desde Tauri v2 (Rust):**

@@ -1,7 +1,7 @@
 ---
 id: T-024
 titulo: Pruebas E2E de Fase 3, cierre sin huérfanos e informe
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---

@@ -18,6 +18,7 @@ Aplicación de escritorio para **Windows (`.exe`)** que convierte un tema en un 
 
 - Guía operativa para agentes: [`AGENTS.md`](./AGENTS.md)
 - Arquitectura y auditoría técnica: [`docs/architecture.md`](./docs/architecture.md)
+- Informe de cierre de Fase 3: [`docs/phase-3-report.md`](./docs/phase-3-report.md)
 - Contratos (única fuente de verdad): [`contracts/`](./contracts/)
   - `storyboard.schema.json`
   - `job.schema.json`
@@ -31,9 +32,9 @@ Aplicación de escritorio para **Windows (`.exe`)** que convierte un tema en un 
 | --- | --- | --- | --- |
 | 0. Pruebas | MVP visual (`T-001`) y voz en español de Kokoro (`T-002`) | La escena demo se ve bien en los 2 estilos (`editorial` y `neobrutalism`) y hay voz elegida | `T-001` – `T-002` |
 | 1. Motor sin interfaz | Un comando genera un MP4 | 30 s de video completo, sin OOM, 3 veces seguidas | `T-003` – `T-009` |
-| 2. API y cola | FastAPI, SQLite (WAL), progreso WebSocket | Un trabajo se retoma tras reiniciar | Por definir al cerrar Fase 1 |
-| 3. Interfaz | Editor de guion y escenas, vista previa, render | El flujo completo funciona desde la app | Por definir al cerrar Fase 2 |
-| 4. Empaquetado | Instalador `.exe` | Funciona en un Windows limpio con sus dependencias, sin procesos huérfanos; tamaño medido | Por definir al cerrar Fase 3 |
+| 2. API y cola | FastAPI, SQLite (WAL), progreso WebSocket | Un trabajo se retoma tras reiniciar | `T-010` – `T-016` |
+| 3. Interfaz | Editor de guion y escenas, vista previa, render | El flujo completo funciona desde la app | `T-017` – `T-024` (cerrada; ver [`docs/phase-3-report.md`](./docs/phase-3-report.md)) |
+| 4. Empaquetado | Instalador `.exe` | Funciona en un Windows limpio con sus dependencias, sin procesos huérfanos; tamaño medido | Por definir al iniciar Fase 4 |
 | 5. Extensiones | n8n, publicación, más proveedores | Se define aparte | Fuera del alcance inicial |
 
-> **Nota:** En esta primera entrega `tasks/` contiene exclusivamente las tareas atómicas de las **Fases 0 y 1** (`T-001` a `T-009`).
+> **Nota:** `tasks/` contiene las tareas atómicas de las **Fases 0–3** (`T-001` a `T-024`). Las tareas de la Fase 4 se definirán al iniciar esa fase.
