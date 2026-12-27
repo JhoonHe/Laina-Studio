@@ -1,0 +1,86 @@
+{
+  "schema_version": "1.0.0",
+  "stylePacks": {
+    "editorial": {
+      "label": "Editorial",
+      "file": "src/remotion/styles/editorial.ts",
+      "description": "Crema y coral, sombras suaves, enfoque de divulgación moderna.",
+      "colorTokens": ["background", "surface", "ink", "primary", "accent", "highlight", "muted"],
+      "angles": ["front", "side", "3/4"]
+    },
+    "neobrutalism": {
+      "label": "Neobrutalism",
+      "file": "src/remotion/styles/neobrutalism.ts",
+      "description": "Amarillo y azul eléctrico, bordes negros de 4px, sombras duras de 6px.",
+      "colorTokens": ["background", "surface", "ink", "primary", "accent", "highlight", "muted"],
+      "angles": ["front", "side", "3/4"]
+    }
+  },
+  "colorTokens": ["background", "surface", "ink", "primary", "accent", "highlight", "muted"],
+  "angles": ["front", "side", "3/4"],
+  "expressions": ["neutral", "happy", "surprised", "thinking"],
+  "poses": ["standing", "wave", "point", "think"],
+  "templates": {
+    "vertical-explainer": {
+      "description": "Escena vertical 1080x1920 con cabecera, personaje, props, tarjeta y subtítulos palabra por palabra.",
+      "file": "src/remotion/templates/VerticalExplainerTemplate.tsx",
+      "slots": {
+        "character": {
+          "required": true,
+          "accepts": ["lumi"]
+        },
+        "prop-left": {
+          "required": false,
+          "accepts": ["lightbulb", "megaphone"]
+        },
+        "prop-right": {
+          "required": false,
+          "accepts": ["lightbulb", "megaphone"]
+        },
+        "card": {
+          "required": false,
+          "accepts": ["headline-card"]
+        },
+        "captions": {
+          "required": false,
+          "mode": "word-by-word"
+        }
+      }
+    }
+  },
+  "characters": {
+    "lumi": {
+      "file": "src/remotion/assets/characters/Lumi.tsx",
+      "description": "Personaje robot con antena de foco, parametrizable por ángulo, expresión, pose, variante y color por token.",
+      "angles": ["front", "side", "3/4"],
+      "expressions": ["neutral", "happy", "surprised", "thinking"],
+      "poses": ["standing", "wave", "point", "think"],
+      "variants": ["classic", "hoodie"],
+      "colorTokens": ["background", "surface", "ink", "primary", "accent", "highlight", "muted"]
+    }
+  },
+  "props": {
+    "lightbulb": {
+      "file": "src/remotion/assets/props/Lightbulb.tsx",
+      "description": "Foco de idea con brillo y rayos.",
+      "angles": ["front", "side", "3/4"],
+      "variants": ["classic", "spark"],
+      "colorTokens": ["background", "surface", "ink", "primary", "accent", "highlight", "muted"]
+    },
+    "megaphone": {
+      "file": "src/remotion/assets/props/Megaphone.tsx",
+      "description": "Megáfono con ondas de sonido.",
+      "angles": ["front", "side", "3/4"],
+      "variants": ["bold", "wave"],
+      "colorTokens": ["background", "surface", "ink", "primary", "accent", "highlight", "muted"]
+    }
+  },
+  "cards": {
+    "headline-card": {
+      "file": "src/remotion/assets/cards/HeadlineCard.tsx",
+      "description": "Tarjeta gráfica con badge, titular y texto de apoyo.",
+      "variants": ["note", "stat"],
+      "colorTokens": ["background", "surface", "ink", "primary", "accent", "highlight", "muted"]
+    }
+  }
+}

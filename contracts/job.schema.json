@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://laina-studio.local/contracts/job.schema.json",
+  "title": "Job",
+  "description": "Representación persistente de un trabajo en la cola SQLite de Laina Studio, incluyendo fase actual y política de reintento ante OOM.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "project_id",
+    "type",
+    "status",
+    "phase",
+    "progress",
+    "attempt",
+    "max_oom_retries",
+    "oom_retried",
+    "created_at",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0",
+      "description": "Versión semántica del esquema de trabajo."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Identificador único del trabajo."
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Identificador del proyecto asociado."
+    },
+    "type": {
+      "$ref": "#/$defs/JobType"
+    },
+    "status": {
+      "$ref": "#/$defs/JobStatus"
+    },
+    "phase": {
+      "$ref": "#/$defs/JobPhase"
+    },
+    "progress": {
+      "type": "number",
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "description": "Progreso normalizado global del trabajo entre 0.0 y 1.0."
+    },
+    "scene_ids": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": null,
+      "description": "Lista opcional de IDs de escena cuando se regenera parcialmente."
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Número de intento actual del trabajo (comienza en 1)."
+    },
+    "max_oom_retries": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 1,
+      "description": "Máximo de reintentos automáticos ante OOM con perfil más ligero (por defecto 1)."
+    },
+    "oom_retried": {
+      "type": "boolean",
+      "default": false,
+      "description": "Indica si ya se ejecutó el reintento con perfil ligero por OOM."
+    },
+    "oom_fallback_profile": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FallbackProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Perfil ligero aplicado tras un fallo de memoria de GPU o sistema."
+    },
+    "artifacts": {
+      "$ref": "#/$defs/JobArtifacts",
+      "description": "Rutas relativas al workspace de los artefactos producidos."
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JobError"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Detalle estructurado del error cuando status es failed."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Marca temporal ISO 8601 de creación del trabajo."
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Marca temporal ISO 8601 de última actualización."
+    },
+    "started_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "default": null,
+      "description": "Marca temporal ISO 8601 de inicio de ejecución."
+    },
+    "finished_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "default": null,
+      "description": "Marca temporal ISO 8601 de finalización (done, failed o cancelled)."
+    }
+  },
+  "$defs": {
+    "JobType": {
+      "type": "string",
+      "enum": [
+        "full_pipeline",
+        "script",
+        "tts",
+        "transcribe",
+        "render",
+        "scene_regenerate"
+      ],
+      "description": "Tipo de operación encolada."
+    },
+    "JobStatus": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "running",
+        "done",
+        "failed",
+        "cancelled"
+      ],
+      "description": "Estado del ciclo de vida del trabajo."
+    },
+    "JobPhase": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "script",
+        "tts",
+        "transcribe",
+        "render",
+        "packaging",
+        "completed"
+      ],
+      "description": "Fase actual del pipeline (estrictamente secuencial para proteger los 8 GB de VRAM)."
+    },
+    "FallbackProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phase",
+        "reason"
+      ],
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/JobPhase"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Descripción breve de por qué se activó el perfil ligero."
+        },
+        "whisper_model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Modelo alternativo para faster-whisper (por ejemplo medium o small)."
+        },
+        "whisper_compute_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Precisión alternativa para CTranslate2 (por ejemplo int8)."
+        },
+        "whisper_device": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "cuda",
+            "cpu",
+            null
+          ],
+          "default": null,
+          "description": "Dispositivo alternativo para el subproceso de transcripción."
+        },
+        "render_hardware_acceleration": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "disable",
+            "if-possible",
+            null
+          ],
+          "default": null,
+          "description": "Configuración de aceleración de hardware de Remotion en el reintento."
+        },
+        "render_concurrency": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 8,
+          "default": null,
+          "description": "Concurrencia reducida de pestañas headless en Remotion."
+        }
+      }
+    },
+    "JobArtifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "storyboard_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "audio_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "captions_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "output_video_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "JobError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "phase",
+        "retriable"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Código legible por máquina (por ejemplo OOM_ERROR, CATALOG_VALIDATION_ERROR, TTS_ERROR)."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Mensaje claro orientado al usuario."
+        },
+        "phase": {
+          "$ref": "#/$defs/JobPhase"
+        },
+        "retriable": {
+          "type": "boolean",
+          "description": "Indica si el usuario puede volver a intentar el trabajo."
+        },
+        "details": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Contexto técnico opcional para diagnóstico y logs."
+        }
+      }
+    }
+  }
+}

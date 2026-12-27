@@ -1,0 +1,500 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://laina-studio.local/contracts/storyboard.schema.json",
+  "title": "Storyboard",
+  "description": "Guion y plan de composición visual escena por escena de un video vertical 1080x1920 en Laina Studio.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "topic",
+    "title",
+    "language",
+    "fps",
+    "resolution",
+    "stylePack",
+    "voice",
+    "targetDurationSec",
+    "scenes"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0",
+      "description": "Versión semántica del esquema de storyboard."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[a-zA-Z0-9_-]+$",
+      "description": "Identificador único del storyboard o proyecto."
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 300,
+      "description": "Tema original introducido por el usuario."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 140,
+      "description": "Título editorial del video."
+    },
+    "language": {
+      "type": "string",
+      "enum": [
+        "es"
+      ],
+      "description": "Idioma del video. El MVP soporta exclusivamente español (es)."
+    },
+    "fps": {
+      "type": "integer",
+      "enum": [
+        30,
+        60
+      ],
+      "default": 30,
+      "description": "Cuadros por segundo del video (30 por defecto, 60 opcional)."
+    },
+    "resolution": {
+      "$ref": "#/$defs/Resolution"
+    },
+    "stylePack": {
+      "$ref": "#/$defs/StylePackId",
+      "description": "Style Pack global activo para todo el video."
+    },
+    "voice": {
+      "$ref": "#/$defs/VoiceConfig"
+    },
+    "targetDurationSec": {
+      "type": "number",
+      "minimum": 30,
+      "maximum": 60,
+      "description": "Duración objetivo del video completo en segundos (30 a 60 s)."
+    },
+    "scenes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/Scene"
+      },
+      "description": "Lista ordenada de escenas que componen el video."
+    }
+  },
+  "$defs": {
+    "StylePackId": {
+      "type": "string",
+      "enum": [
+        "editorial",
+        "neobrutalism"
+      ],
+      "description": "Identificador de Style Pack registrado en render/src/remotion/styles/."
+    },
+    "Angle": {
+      "type": "string",
+      "enum": [
+        "front",
+        "side",
+        "3/4"
+      ],
+      "description": "Ángulo de vista del asset visual parametrizado."
+    },
+    "ColorToken": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9._-]*$",
+      "description": "Nombre de token de color del Style Pack activo. Prohibido usar valores hexadecimales o RGB fijos."
+    },
+    "Resolution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ],
+      "properties": {
+        "width": {
+          "const": 1080,
+          "description": "Ancho vertical fijo en píxeles."
+        },
+        "height": {
+          "const": 1920,
+          "description": "Alto vertical fijo en píxeles."
+        }
+      }
+    },
+    "VoiceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "voiceId",
+        "speed"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "kokoro",
+            "edge_tts"
+          ],
+          "description": "Proveedor TTS: kokoro (local en CPU) o edge_tts (opcional en línea)."
+        },
+        "voiceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Identificador de voz del proveedor seleccionado (por ejemplo ef_dora, em_alex, em_santa)."
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2.0,
+          "default": 1.0,
+          "description": "Multiplicador de velocidad de lectura."
+        }
+      }
+    },
+    "Scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "order",
+        "narration",
+        "onScreenText",
+        "durationSec",
+        "composition"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Identificador estable de la escena para edición y regeneración parcial."
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Índice de orden de reproducción basado en cero."
+        },
+        "narration": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Texto que será sintetizado como locución de la escena."
+        },
+        "onScreenText": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Texto breve destacado en pantalla para reforzar el mensaje."
+        },
+        "durationSec": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 30.0,
+          "description": "Duración estimada o planificada de la escena en segundos."
+        },
+        "actualDurationSec": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0.1,
+          "maximum": 60.0,
+          "default": null,
+          "description": "Duración real medida tras sintetizar el audio de voz."
+        },
+        "composition": {
+          "$ref": "#/$defs/SceneComposition"
+        },
+        "audio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SceneAudio"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Metadatos del audio generado para esta escena."
+        },
+        "captions": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CaptionWord"
+          },
+          "description": "Subtítulos sincronizados palabra por palabra generados por el transcriptor."
+        }
+      }
+    },
+    "SceneComposition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stylePack",
+        "template",
+        "character",
+        "expression",
+        "pose",
+        "props",
+        "card"
+      ],
+      "properties": {
+        "stylePack": {
+          "$ref": "#/$defs/StylePackId",
+          "description": "Style Pack aplicado a la escena (validado contra catalog.json)."
+        },
+        "template": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "ID de plantilla en render/src/remotion/templates/ registrado en catalog.json."
+        },
+        "character": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "ID de personaje SVG en catalog.json, o null si la escena no muestra personaje."
+        },
+        "angle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Angle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Ángulo del personaje (front, side o 3/4)."
+        },
+        "expression": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Expresión facial del personaje registrada en catalog.json."
+        },
+        "pose": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Pose corporal del personaje registrada en catalog.json."
+        },
+        "characterVariant": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64,
+          "default": null,
+          "description": "Variante opcional de vestuario o estilo del personaje."
+        },
+        "characterColorToken": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ColorToken"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Token de color principal del personaje tomado del Style Pack activo."
+        },
+        "props": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/PropPlacement"
+          },
+          "description": "Lista de props SVG colocados en los slots de la plantilla."
+        },
+        "card": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CardSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Tarjeta gráfica opcional superpuesta en la escena."
+        }
+      }
+    },
+    "PropPlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "variant",
+        "angle",
+        "color",
+        "slot"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "ID del prop registrado en catalog.json."
+        },
+        "variant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Variante visual del prop registrada en catalog.json."
+        },
+        "angle": {
+          "$ref": "#/$defs/Angle"
+        },
+        "color": {
+          "$ref": "#/$defs/ColorToken"
+        },
+        "slot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Nombre del slot definido por la plantilla donde se renderiza el prop."
+        }
+      }
+    },
+    "CardSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "variant",
+        "color",
+        "headline"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "ID del componente tarjeta registrado en catalog.json."
+        },
+        "variant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Variante de la tarjeta registrada en catalog.json."
+        },
+        "color": {
+          "$ref": "#/$defs/ColorToken"
+        },
+        "headline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Titular breve de la tarjeta."
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 240,
+          "default": null,
+          "description": "Texto secundario opcional de la tarjeta."
+        },
+        "badge": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 40,
+          "default": null,
+          "description": "Etiqueta corta opcional en la cabecera de la tarjeta."
+        }
+      }
+    },
+    "SceneAudio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sampleRate",
+        "durationSec",
+        "contentHash"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ruta relativa dentro del workspace del proyecto al archivo WAV sintetizado."
+        },
+        "sampleRate": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 96000,
+          "description": "Frecuencia de muestreo del audio en Hz (24000 para Kokoro)."
+        },
+        "durationSec": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 60.0,
+          "description": "Duración exacta del archivo de audio en segundos."
+        },
+        "contentHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16,64}$",
+          "description": "Hash SHA-256 (o prefijo) de locución, proveedor, voz y velocidad para caché incremental."
+        }
+      }
+    },
+    "CaptionWord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "word",
+        "startSec",
+        "endSec"
+      ],
+      "properties": {
+        "word": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Palabra individual alineada temporalmente."
+        },
+        "startSec": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Instante de inicio de la palabra relativo al inicio de la escena (segundos)."
+        },
+        "endSec": {
+          "type": "number",
+          "minimum": 0.0,
+          "description": "Instante de fin de la palabra relativo al inicio de la escena (segundos)."
+        },
+        "confidence": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": null,
+          "description": "Probabilidad o confianza reportada por faster-whisper."
+        }
+      }
+    }
+  }
+}

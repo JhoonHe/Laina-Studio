@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://laina-studio.local/contracts/event.schema.json",
+  "title": "Event",
+  "description": "Evento de progreso en tiempo real enviado por WebSocket desde el motor FastAPI hacia la interfaz.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "seq",
+    "timestamp",
+    "type",
+    "message"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0",
+      "description": "Versión semántica del esquema de eventos."
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Identificador único del evento."
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Número de secuencia monótono creciente dentro de la sesión o trabajo."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Marca temporal ISO 8601 en UTC."
+    },
+    "type": {
+      "$ref": "#/$defs/EventType"
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "Descripción legible del evento para mostrar en la interfaz o logs."
+    },
+    "job_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "ID del trabajo asociado, si aplica."
+    },
+    "project_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "ID del proyecto asociado, si aplica."
+    },
+    "phase": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EventPhase"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Fase actual del pipeline."
+    },
+    "progress": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "default": null,
+      "description": "Progreso normalizado entre 0.0 y 1.0."
+    },
+    "scene_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null,
+      "description": "ID de escena afectada cuando el progreso es granular por escena."
+    },
+    "payload": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EventPayload"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Datos adicionales estructurados específicos del tipo de evento."
+    }
+  },
+  "$defs": {
+    "EventType": {
+      "type": "string",
+      "enum": [
+        "job.created",
+        "job.started",
+        "job.phase_changed",
+        "job.progress",
+        "job.oom_retry",
+        "job.scene_completed",
+        "job.completed",
+        "job.failed",
+        "job.cancelled",
+        "engine.heartbeat",
+        "engine.shutting_down"
+      ],
+      "description": "Tipo de evento emitido por el motor."
+    },
+    "EventPhase": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "script",
+        "tts",
+        "transcribe",
+        "render",
+        "packaging",
+        "completed"
+      ],
+      "description": "Fase del pipeline consistente con job.schema.json."
+    },
+    "EventPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "frame": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "default": null
+        },
+        "total_frames": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "default": null
+        },
+        "vram_used_mb": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "default": null
+        },
+        "vram_total_mb": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "default": null
+        },
+        "fallback_profile": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "output_video_path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "error_code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "error_message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    }
+  }
+}

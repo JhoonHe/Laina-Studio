@@ -1,0 +1,207 @@
+# Arquitectura de Laina Studio
+
+> **Única fuente de verdad de diseño.** Todo cambio de arquitectura debe reflejarse en este documento antes o durante su implementación. Basado en `SPEC_Laina.md` (sin ComfyUI ni generación de imágenes/video con IA).
+
+## 1. Propósito y alcance del MVP
+
+**Laina Studio** es una aplicación de escritorio para **Windows (`.exe`)** que transforma un tema en un video vertical **1080×1920 a 30 fps** (60 fps opcional), en español y de 30 a 60 segundos.
+
+- **Flujo MVP:** tema → guion y escenas (editable) → voz → composición visual → subtítulos → vista previa → MP4.
+- **Apartado visual:** 100 % **HTML, CSS y SVG reutilizable** en React/Remotion (`render/src/remotion/`), compartido entre vista previa y render final.
+- **Fuera del MVP:** publicación en TikTok, n8n, generación de imágenes o video con IA, múltiples usuarios.
+- **Hardware de referencia:** NVIDIA RTX 3060 Ti (8 GB VRAM). Máximo **una tarea pesada de GPU a la vez**.
+
+## 2. Diagrama de arquitectura
+
+```mermaid
+flowchart TB
+    subgraph Desktop["app-desktop/ (Tauri v2)"]
+        UI["React + TypeScript + Vite + Tailwind\n+ Remotion Player"]
+        Rust["Host Rust\nWindows Job Object (KILL_ON_JOB_CLOSE)\nPuerto dinámico + Token de sesión"]
+    end
+
+    subgraph Engine["engine/ (Python 3.11 + uv)"]
+        API["api/ (FastAPI)\nREST + WebSocket /ws/events"]
+        DB["db/ (SQLite WAL)\nSQLAlchemy 2 + Alembic\nCola persistente"]
+        Core["core/\nPipeline por fases + Interfaces\nCatalogValidator + Caché por hash"]
+        Providers["providers/\nGemini / Kokoro / Edge / Whisper / Remotion"]
+    end
+
+    subgraph Subprocesses["Subprocesos efímeros"]
+        Whisper["workers/whisper_worker.py\nfaster-whisper (CUDA, int8_float16)"]
+        NodeRender["render/ (Node + Remotion v4)\nHeadless Shell + FFmpeg (h264_nvenc)"]
+    end
+
+    Contracts["contracts/\nJSON Schema 2020-12 + OpenAPI 3.1"]
+    RemotionAssets["render/src/remotion/\nStyle Packs, Assets SVG, Templates, catalog.json"]
+    Storage["Almacenamiento configurable\nLAINA_DATA_DIR (%LOCALAPPDATA%)\nLAINA_MODELS_DIR / HF_HOME (disco D:)"]
+
+    Rust -- "lanza y supervisa\n/health · /shutdown" --> API
+    UI -- "REST Bearer + WS ?token=" --> API
+    UI -. "importa componentes" .-> RemotionAssets
+    API --> DB
+    API --> Core
+    Core --> DB
+    Core -- "Protocolos" --> Providers
+    Providers -- "spawn + exit (libera VRAM)" --> Whisper
+    Providers -- "spawn Node" --> NodeRender
+    NodeRender --> RemotionAssets
+    Contracts -. "codegen Pydantic v2 / TS" .-> Engine
+    Contracts -. "codegen TS" .-> Desktop
+    Engine --> Storage
+```
+
+## 3. Estructura de carpetas e inversión de dependencias
+
+```text
+Laina Studio/
+  project.md           Ficha del proyecto para MarkBoard
+  AGENTS.md            Reglas operativas para agentes (máx. 1 página)
+  tasks/               Tareas atómicas T-XXX-*.md (MarkBoard)
+  contracts/           Única fuente de verdad (JSON Schema 2020-12 + OpenAPI 3.1)
+  docs/                Arquitectura, decisiones (ADR) y evaluaciones
+  presets/             Configuraciones de voces y perfiles de render
+  render/              Proyecto Node + Remotion v4
+    src/remotion/      Style Packs, assets SVG, templates y catalog.json
+    src/cli/           Script de render invocando @remotion/bundler y @remotion/renderer
+  engine/              Motor Python 3.11 gestionado con uv
+    api/               Routers FastAPI, auth por token, WebSocket
+    core/              Lógica de dominio, pipeline, interfaces y validadores
+    providers/         Implementaciones concretas de proveedores externos/locales
+    workers/           Subprocesos aislados (p. ej. whisper_worker.py)
+    db/                Modelos SQLAlchemy 2, Alembic y cola SQLite WAL
+  app-desktop/         Tauri v2 (Rust) + React + TypeScript + Vite + Tailwind + Remotion Player
+```
+
+### Regla de dependencia estricta en `engine/core/`
+
+`engine/core/` **nunca** importa módulos de `engine/providers/`. Define protocolos (`typing.Protocol`) que los proveedores implementan e inyectan desde el composition root (`api/` o `cli.py`):
+
+| Interfaz (`core/interfaces.py`) | Responsabilidad | Implementación inicial (`providers/`) |
+| --- | --- | --- |
+| `ScriptProvider` | Genera un `Storyboard` estructurado restringido a `catalog.json` | `GeminiScriptProvider` (`google-genai`), `MockScriptProvider` |
+| `TTSProvider` | Sintetiza locución por escena en WAV 24 kHz y mide duración real | `KokoroTTSProvider` (`kokoro-onnx`, CPU), `EdgeTTSProvider` (opcional) |
+| `Transcriber` | Genera timestamps palabra por palabra por escena en subproceso | `FasterWhisperTranscriber` (`faster-whisper`, CUDA) |
+| `Renderer` | Compone y codifica el video final MP4 1080×1920 | `RemotionRenderer` (Node + Remotion v4 + FFmpeg NVENC) |
+
+## 4. Contratos y generación de código
+
+Todos los esquemas de `contracts/` utilizan **JSON Schema Draft 2020-12** u **OpenAPI 3.1.0**, llevan `schema_version` (`"1.0.0"`) y definen `additionalProperties: false` en objetos cerrados. Nunca se editan tipos generados manualmente.
+
+- **Modelos Python (Pydantic v2):**
+  ```bash
+  datamodel-codegen \
+    --input contracts/storyboard.schema.json \
+    --input-file-type jsonschema \
+    --output-model-type pydantic_v2.BaseModel \
+    --target-python-version 3.11 \
+    --use-annotated \
+    --use-field-description \
+    --output engine/core/models/storyboard.py
+  ```
+  (Repetir para `job.schema.json` y `event.schema.json`.)
+
+- **Tipos TypeScript desde OpenAPI 3.1:**
+  ```bash
+  npx openapi-typescript contracts/openapi.yaml -o app-desktop/src/types/api.generated.d.ts
+  ```
+
+- **Tipos TypeScript desde JSON Schema:**
+  ```bash
+  npx json-schema-to-typescript contracts/storyboard.schema.json -o render/src/types/storyboard.generated.ts
+  ```
+  (Repetir para `job.schema.json` y `event.schema.json`.)
+
+## 5. Sistema visual (Sección 13 del spec)
+
+Todo lo visual vive en `render/src/remotion/` organizado como prefabs reutilizables compartidos entre el render headless y `Remotion Player`:
+
+```text
+render/src/remotion/
+  styles/       editorial.ts, neobrutalism.ts
+  assets/       characters/  props/  cards/
+  templates/    Escenas que ensamblan personaje, props, tarjetas y subtítulos
+  catalog.json  Registro canónico de assets, tokens, ángulos, poses y variantes
+```
+
+- **Style Packs con interfaz idéntica de tokens** (paleta, bordes, sombras, tipografía, textura):
+  - `editorial` (02): crema y coral, sombras suaves, enfoque de divulgación moderna.
+  - `neobrutalism` (04): amarillo y azul eléctrico, bordes negros de `4px`, sombras duras de `6px`.
+- **Assets parametrizados:** propiedades `angle` (`front` | `side` | `3/4`), `color` (siempre nombre de token del Style Pack activo, **nunca** un valor `#hex` o RGB fijo), `variant`, `expression` y `pose`.
+- **Catálogo único (`catalog.json`):** el prompt de Gemini solo expone IDs y valores del catálogo; `CatalogValidator` valida el storyboard antes de guardar o renderizar y rechaza cualquier referencia inexistente.
+- **Subtítulos dinámicos:** sincronizados palabra por palabra usando los `CaptionWord` generados por `faster-whisper`.
+- **Determinismo por fotograma:** toda animación se calcula exclusivamente con `useCurrentFrame()`. **Prohibido** usar animaciones o transiciones CSS para evitar parpadeos y divergencias entre vista previa y render final.
+- **Recursos 100 % locales:** fuentes y texturas empaquetadas localmente; cero peticiones de red durante el render.
+
+## 6. Pipeline por fases, gestión de VRAM y caché incremental
+
+En una RTX 3060 Ti (8 GB VRAM) nunca coexisten dos cargas pesadas de GPU:
+
+1. **Guion (`script`):** llamada HTTPS a Gemini Flash con salida estructurada (`google-genai`, `response_mime_type="application/json"`, `response_schema`) y modelo definido en `LAINA_GEMINI_MODEL`. Validación inmediata contra `catalog.json`.
+2. **Voz (`tts`):** ejecución en **CPU** mediante `kokoro-onnx` (24 kHz WAV por escena). Cero consumo de VRAM. Se mide `actualDurationSec` real de cada audio.
+3. **Transcripción (`transcribe`):** se lanza `engine/workers/whisper_worker.py` como **subproceso efímero**. Carga `faster-whisper` (`large-v3-turbo`, `compute_type="int8_float16"`, `device="cuda"`, `word_timestamps=True`), escribe los subtítulos JSON y **termina**, garantizando la liberación del 100 % de la VRAM en Windows.
+4. **Render (`render`):** se invoca el CLI Node (`@remotion/bundler` → `selectComposition` → `renderMedia`) con `chromeMode: 'headless-shell'`, `codec: 'h264'`, `hardwareAcceleration: 'if-possible'` y `videoBitrate` (sin `crf`, ya que Remotion prohíbe combinar `crf` con NVENC).
+
+### Política de OOM y reintento único
+
+- Cada trabajo permite como máximo `max_oom_retries = 1`.
+- Ante un error de memoria (OOM CUDA, fallo de `h264_nvenc` o agotamiento de RAM):
+  1. Termina el subproceso y espera liberación de recursos.
+  2. Registra `oom_retried = true`, guarda `oom_fallback_profile` y emite evento `job.oom_retry`.
+  3. Reintenta **una sola vez** con perfil ligero:
+     - En `transcribe`: `medium` o `small` con `int8` (y fallback final a `cpu` + `int8`).
+     - En `render`: `hardwareAcceleration: 'disable'` (codificación por software `libx264`) y concurrencia reducida (`1`).
+  4. Si el segundo intento falla, marca el trabajo como `failed` con código y mensaje claros para el usuario.
+
+### Caché incremental por escena
+
+Cada escena calcula un `contentHash` (SHA-256) de sus entradas relevantes:
+- **Audio:** hash de `(narration, provider, voiceId, speed)`.
+- **Subtítulos:** hash de `(audio.contentHash, whisper_model)`.
+- **Edición o regeneración de una escena:** solo invalida y regenera los artefactos de las escenas modificadas; el resto se reutiliza sin rehacer el trabajo previo.
+
+## 7. Cola persistente y ciclo de vida de procesos en Windows
+
+- **Cola en SQLite (WAL):** SQLAlchemy 2 + Alembic. Al arrancar, cualquier trabajo en estado `running` huérfano por cierre abrupto se devuelve a `pending` (o se retoma desde la última fase con artefactos válidos).
+- **Supervisión desde Tauri v2 (Rust):**
+  - El proceso padre Rust crea un **Windows Job Object** con `CreateJobObjectW`, aplica `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` con `SetInformationJobObject` (crate `windows-sys` o `windows`) y asigna el proceso hijo del motor con `AssignProcessToJobObject`.
+  - Si la app se cierra normalmente, Rust invoca `POST /shutdown` (flush de WAL y cierre ordenado) y solo después aplica terminación forzada si supera el timeout.
+  - Si la app muere o se mata desde el Administrador de Tareas, Windows cierra el handle del Job Object y elimina el motor y sus subprocesos sin dejar huérfanos.
+- **Red y seguridad local:** bind exclusivo en `127.0.0.1` en puerto dinámico (`LAINA_ENGINE_PORT`), token aleatorio por sesión (`LAINA_SESSION_TOKEN`) exigido como `Authorization: Bearer` en REST y `?token=` (o `Bearer`) en WebSocket `/ws/events`.
+- **Empaquetado (Fase 4):** PyInstaller en modo `onedir`, binario de Node y Chromium sin ventana predescargado con `npx remotion browser ensure`. Los modelos de voz y transcripción se descargan aparte y la app verifica su existencia y carga en `/health`.
+
+## 8. Variables de entorno, rutas y secretos
+
+Ninguna ruta absoluta ni clave de API se codifica en el repositorio.
+
+| Variable | Propósito | Valor de referencia |
+| --- | --- | --- |
+| `LAINA_DATA_DIR` | Workspace de proyectos, SQLite y logs | `%LOCALAPPDATA%\LainaStudio` (o ruta elegida) |
+| `LAINA_MODELS_DIR` | Modelos locales de Kokoro/Piper y transcripción | Configurable (en este equipo, en disco `D:`) |
+| `HF_HOME` | Caché de descargas de Hugging Face | Configurable (en este equipo, en disco `D:`) |
+| `GEMINI_API_KEY` | Clave de API de Gemini (o Windows Credential Manager) | Nunca en repo ni logs |
+| `LAINA_GEMINI_MODEL` | Identificador exacto de modelo Gemini Flash | Configurable en env / `presets/` |
+| `LAINA_ENGINE_PORT` | Puerto loopback dinámico asignado por Tauri | Ej. `8765` o asignado por SO |
+| `LAINA_SESSION_TOKEN` | Token aleatorio por sesión para REST y WS | Generado por Rust al arrancar |
+
+## 9. Auditoría de viabilidad, licencias y riesgos (Secciones 0 y 12)
+
+Verificación realizada contra documentación oficial antes de iniciar implementación:
+
+| Componente | Estado / Licencia | Riesgo o requisito técnico | Decisión / Alternativa concreta |
+| --- | --- | --- | --- |
+| **Kokoro-82M (`kokoro-onnx`)** | Pesos **Apache 2.0** (uso comercial permitido) | El paquete PyTorch `kokoro` arrastra ~2 GB en PyInstaller. El G2P de español depende de **eSpeak-NG (GPLv3)**, y las voces (`ef_dora`, `em_alex`, `em_santa`) requieren prueba de calidad real en español. | Preferir **`kokoro-onnx`** (ONNX Runtime CPU) y tratar `espeak-ng` como binario externo separado (no enlace estático). Validar en `T-002`; si la calidad en español no convence, alternativa local: **Piper TTS** (MIT, ONNX CPU, voces `es_MX` / `es_ES`). |
+| **`edge-tts`** | Código **LGPL-3.0** | Usa un endpoint **no oficial** de Microsoft Edge (Read Aloud). Riesgo de violación de ToS en uso comercial/monetizado y de roturas ante cambios de protocolo. | Mantener únicamente como proveedor opcional de pruebas/uso personal. Alternativa comercial oficial: **Azure AI Speech** o **Google Cloud TTS**. |
+| **Gemini Flash (`google-genai`)** | SDK **Apache 2.0** | Los IDs de modelos Flash se deprecan rápidamente (`gemini-2.0-flash` retirado; `gemini-2.5-flash` deprecado y enrutado a familia Gemini 3 Flash). | Nunca fijar el ID en código: exponer `LAINA_GEMINI_MODEL` y `presets/`. Usar `google-genai` con `types.GenerateContentConfig(response_mime_type="application/json", response_schema=...)`. |
+| **Remotion v4** | **Source-available** (modelo dual) | Gratis para individuos y empresas de **hasta 3 personas**. Licencia comercial de pago (Creators/Automators) para equipos de 4 o más. | Compatible con equipo ≤ 3 personas; documentar licencia si el equipo crece. Usar `npx remotion browser ensure` (`chromeMode: 'headless-shell'`). |
+| **Remotion + NVENC** | Incluido en FFmpeg empaquetado de Remotion (Windows x64) | Activar `hardwareAcceleration` junto con `crf` produce error en Remotion. | Usar `hardwareAcceleration: 'if-possible'` + `videoBitrate` (sin `crf`) y fallback a `'disable'` ante fallo NVENC. |
+| **`faster-whisper` (`large-v3-turbo`)** | **MIT** | En Windows, CTranslate2 no busca automáticamente las DLLs instaladas por pip (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`) y puede lanzar error de `cublas64_12.dll`. | Registrar explícitamente los directorios `bin`/`lib` de `nvidia.cublas` y `nvidia.cudnn` con `AddDllDirectory` / `PATH` antes de importar `faster_whisper`. Ejecutar siempre en subproceso efímero. |
+| **FFmpeg** | LGPL/GPL según compilación | En Fase 4, verificar licencia del binario redistribuido (evitar distribuir builds GPL incompatibles). | Reutilizar el FFmpeg provisto por Remotion en Fases 0–3 y auditar redistribución en Fase 4. |
+| **TikTok Content Posting API (Fase 5)** | API oficial | Requiere app registrada, OAuth 2.0 (`video.publish`) y auditoría previa de TikTok para publicar videos públicos. | Fuera del MVP; revisar requisitos vigentes al iniciar Fase 5. |
+
+## 10. Decisiones de arquitectura iniciales (ADRs)
+
+- **ADR-001 — Visuales 100 % HTML/CSS/SVG en Remotion:** se descarta ComfyUI y cualquier generación de imágenes/video con IA para garantizar determinismo, estilo consistente, bajo consumo de VRAM y tiempos de iteración rápidos en 8 GB.
+- **ADR-002 — Contratos en JSON Schema 2020-12 y OpenAPI 3.1:** una sola fuente de verdad en `contracts/` evita desincronización entre FastAPI (Pydantic v2), Remotion y la app Tauri (TypeScript).
+- **ADR-003 — `kokoro-onnx` en CPU por defecto:** elimina la dependencia pesada de PyTorch en Windows y deja los 8 GB de VRAM libres exclusivamente para Whisper y NVENC.
+- **ADR-004 — Subproceso efímero para Whisper y Job Object para el motor:** asegura liberación real de memoria CUDA en Windows y cero procesos huérfanos tras cierres o fallos de la interfaz.

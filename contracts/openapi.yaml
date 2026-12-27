@@ -1,0 +1,805 @@
+openapi: 3.1.0
+info:
+  title: Laina Studio Local Engine API
+  version: 1.0.0
+  description: >
+    Contrato REST y WebSocket del motor local de Laina Studio (127.0.0.1, puerto dinámico
+    y token de sesión generado por el proceso padre Tauri/Rust).
+    Los esquemas de datos se referencian directamente desde los JSON Schema de esta carpeta.
+servers:
+  - url: http://127.0.0.1:{port}
+    description: Servidor local loopback lanzado por Tauri v2
+    variables:
+      port:
+        default: "8765"
+        description: Puerto dinámico asignado al arrancar el motor
+
+security:
+  - SessionBearerAuth: []
+
+tags:
+  - name: System
+    description: Estado del motor, validación de dependencias y apagado ordenado
+  - name: Catalog
+    description: Catálogo visual de Style Packs, personajes, props, tarjetas y plantillas
+  - name: Projects
+    description: Gestión de proyectos y generación de guiones
+  - name: Scenes
+    description: Consulta, edición validada y regeneración individual de escenas
+  - name: Jobs
+    description: Cola persistente de trabajos en SQLite (WAL)
+  - name: Events
+    description: Canal WebSocket de progreso en tiempo real
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Verifica la salud del motor y sus dependencias locales
+      operationId: getHealth
+      security:
+        - {}
+        - SessionBearerAuth: []
+      responses:
+        "200":
+          description: Motor operativo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /shutdown:
+    post:
+      tags: [System]
+      summary: Solicita el apagado ordenado del motor
+      description: Detiene nuevos trabajos, marca trabajos en curso para recuperación, hace flush del WAL de SQLite y termina el proceso.
+      operationId: postShutdown
+      responses:
+        "202":
+          description: Apagado iniciado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShutdownResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /catalog:
+    get:
+      tags: [Catalog]
+      summary: Devuelve el catálogo visual activo (catalog.json)
+      operationId: getCatalog
+      responses:
+        "200":
+          description: Catálogo de assets, plantillas, ángulos, poses, expresiones y tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /projects:
+    get:
+      tags: [Projects]
+      summary: Lista los proyectos existentes
+      operationId: listProjects
+      responses:
+        "200":
+          description: Lista paginada o completa de proyectos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Projects]
+      summary: Crea un nuevo proyecto
+      operationId: createProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectRequest"
+      responses:
+        "201":
+          description: Proyecto creado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /projects/{project_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: Obtiene un proyecto con su storyboard actual
+      operationId: getProject
+      responses:
+        "200":
+          description: Proyecto encontrado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Projects]
+      summary: Actualiza metadatos o parámetros globales del proyecto
+      operationId: updateProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectRequest"
+      responses:
+        "200":
+          description: Proyecto actualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Projects]
+      summary: Elimina un proyecto y sus artefactos del workspace
+      operationId: deleteProject
+      responses:
+        "204":
+          description: Proyecto eliminado
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /projects/{project_id}/script:generate:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [Projects]
+      summary: Encola la generación del guion y storyboard con salida estructurada
+      operationId: generateProjectScript
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateScriptRequest"
+      responses:
+        "202":
+          description: Trabajo de generación de guion encolado
+          content:
+            application/json:
+              schema:
+                $ref: "./job.schema.json"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /projects/{project_id}/scenes:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Scenes]
+      summary: Lista las escenas ordenadas del proyecto
+      operationId: listProjectScenes
+      responses:
+        "200":
+          description: Escenas del storyboard
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SceneListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /projects/{project_id}/scenes/{scene_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SceneId"
+    patch:
+      tags: [Scenes]
+      summary: Edita una escena y valida su composición contra catalog.json
+      operationId: updateScene
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSceneRequest"
+      responses:
+        "200":
+          description: Escena actualizada y validada
+          content:
+            application/json:
+              schema:
+                $ref: "./storyboard.schema.json#/$defs/Scene"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /projects/{project_id}/scenes/{scene_id}/regenerate:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SceneId"
+    post:
+      tags: [Scenes]
+      summary: Encola la regeneración incremental de una escena sin rehacer el video completo
+      operationId: regenerateScene
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegenerateSceneRequest"
+      responses:
+        "202":
+          description: Trabajo scene_regenerate encolado
+          content:
+            application/json:
+              schema:
+                $ref: "./job.schema.json"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /jobs:
+    get:
+      tags: [Jobs]
+      summary: Lista los trabajos de la cola persistente
+      operationId: listJobs
+      parameters:
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "./job.schema.json#/$defs/JobStatus"
+      responses:
+        "200":
+          description: Lista de trabajos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Jobs]
+      summary: Encola un nuevo trabajo del pipeline
+      operationId: createJob
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateJobRequest"
+      responses:
+        "202":
+          description: Trabajo aceptado y persistido en SQLite
+          content:
+            application/json:
+              schema:
+                $ref: "./job.schema.json"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /jobs/{job_id}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [Jobs]
+      summary: Obtiene el estado detallado de un trabajo
+      operationId: getJob
+      responses:
+        "200":
+          description: Detalle del trabajo
+          content:
+            application/json:
+              schema:
+                $ref: "./job.schema.json"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /jobs/{job_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    post:
+      tags: [Jobs]
+      summary: Cancela un trabajo pendiente o en ejecución
+      operationId: cancelJob
+      responses:
+        "200":
+          description: Trabajo marcado como cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "./job.schema.json"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /jobs/{job_id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    post:
+      tags: [Jobs]
+      summary: Reintenta un trabajo fallido o cancelado
+      operationId: retryJob
+      responses:
+        "202":
+          description: Trabajo reencolado
+          content:
+            application/json:
+              schema:
+                $ref: "./job.schema.json"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /ws/events:
+    get:
+      tags: [Events]
+      summary: Canal WebSocket de progreso en tiempo real
+      description: >
+        Realiza upgrade a WebSocket (`101 Switching Protocols`). Autenticación mediante
+        query parameter `token` (recomendado para WebSocket en navegadores/Tauri) o header
+        `Authorization: Bearer <token>`. Cada mensaje enviado por el servidor cumple
+        estrictamente `event.schema.json`.
+      operationId: subscribeEvents
+      security:
+        - SessionBearerAuth: []
+        - SessionQueryToken: []
+      parameters:
+        - name: token
+          in: query
+          required: false
+          description: Token de sesión (alternativa a Authorization Bearer para clientes WebSocket).
+          schema:
+            type: string
+        - name: job_id
+          in: query
+          required: false
+          description: Filtra eventos emitidos para un trabajo específico.
+          schema:
+            type: string
+      responses:
+        "101":
+          description: Switching Protocols — flujo JSON de eventos conformes a event.schema.json
+          content:
+            application/json:
+              schema:
+                $ref: "./event.schema.json"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+components:
+  securitySchemes:
+    SessionBearerAuth:
+      type: http
+      scheme: bearer
+      description: Token aleatorio por sesión pasado por Tauri/Rust al motor mediante variable de entorno.
+    SessionQueryToken:
+      type: apiKey
+      in: query
+      name: token
+      description: Token de sesión para conexiones WebSocket donde el cliente no permite fijar headers.
+
+  parameters:
+    ProjectId:
+      name: project_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    SceneId:
+      name: scene_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    BadRequest:
+      description: Solicitud inválida
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Token de sesión ausente o inválido
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Recurso no encontrado
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: Conflicto con el estado actual del recurso o la cola
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ValidationError:
+      description: Error de validación de esquema o contra catalog.json
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: Error interno inesperado del motor
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, code, message]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: [string, "null"]
+          default: null
+
+    DependencyStatus:
+      type: object
+      additionalProperties: false
+      required: [available, detail]
+      properties:
+        available:
+          type: boolean
+        path:
+          type: [string, "null"]
+          default: null
+        detail:
+          type: string
+
+    GpuStatus:
+      type: object
+      additionalProperties: false
+      required: [cuda_available, busy]
+      properties:
+        cuda_available:
+          type: boolean
+        name:
+          type: [string, "null"]
+          default: null
+        vram_total_mb:
+          type: [number, "null"]
+          default: null
+        vram_free_mb:
+          type: [number, "null"]
+          default: null
+        busy:
+          type: boolean
+
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, status, engine_version, data_dir_ready, gpu, dependencies]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        status:
+          type: string
+          enum: [ok, degraded]
+        engine_version:
+          type: string
+        data_dir_ready:
+          type: boolean
+        gpu:
+          $ref: "#/components/schemas/GpuStatus"
+        dependencies:
+          type: object
+          additionalProperties: false
+          required: [sqlite, kokoro_model, whisper_model, node, remotion_browser, ffmpeg]
+          properties:
+            sqlite:
+              $ref: "#/components/schemas/DependencyStatus"
+            kokoro_model:
+              $ref: "#/components/schemas/DependencyStatus"
+            whisper_model:
+              $ref: "#/components/schemas/DependencyStatus"
+            node:
+              $ref: "#/components/schemas/DependencyStatus"
+            remotion_browser:
+              $ref: "#/components/schemas/DependencyStatus"
+            ffmpeg:
+              $ref: "#/components/schemas/DependencyStatus"
+
+    ShutdownResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, accepted, message]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        accepted:
+          type: boolean
+        message:
+          type: string
+
+    CatalogResponse:
+      type: object
+      required: [schema_version, stylePacks, templates, characters, props, cards]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        stylePacks:
+          type: array
+          items:
+            type: object
+        templates:
+          type: array
+          items:
+            type: object
+        characters:
+          type: array
+          items:
+            type: object
+        props:
+          type: array
+          items:
+            type: object
+        cards:
+          type: array
+          items:
+            type: object
+
+    Project:
+      type: object
+      additionalProperties: false
+      required: [schema_version, id, title, topic, status, created_at, updated_at]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        id:
+          type: string
+        title:
+          type: string
+        topic:
+          type: string
+        status:
+          type: string
+          enum: [draft, ready, rendering, done, failed]
+        storyboard:
+          anyOf:
+            - $ref: "./storyboard.schema.json"
+            - type: "null"
+          default: null
+        output_video_path:
+          type: [string, "null"]
+          default: null
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ProjectListResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, items]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Project"
+
+    CreateProjectRequest:
+      type: object
+      additionalProperties: false
+      required: [topic]
+      properties:
+        topic:
+          type: string
+          minLength: 3
+          maxLength: 300
+        title:
+          type: [string, "null"]
+          maxLength: 140
+          default: null
+        stylePack:
+          $ref: "./storyboard.schema.json#/$defs/StylePackId"
+        targetDurationSec:
+          type: number
+          minimum: 30
+          maximum: 60
+          default: 45
+        fps:
+          type: integer
+          enum: [30, 60]
+          default: 30
+        voice:
+          $ref: "./storyboard.schema.json#/$defs/VoiceConfig"
+
+    UpdateProjectRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 140
+        topic:
+          type: string
+          minLength: 3
+          maxLength: 300
+        stylePack:
+          $ref: "./storyboard.schema.json#/$defs/StylePackId"
+        targetDurationSec:
+          type: number
+          minimum: 30
+          maximum: 60
+        fps:
+          type: integer
+          enum: [30, 60]
+        voice:
+          $ref: "./storyboard.schema.json#/$defs/VoiceConfig"
+
+    GenerateScriptRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        instructions:
+          type: [string, "null"]
+          maxLength: 500
+          default: null
+        stylePack:
+          $ref: "./storyboard.schema.json#/$defs/StylePackId"
+        targetDurationSec:
+          type: number
+          minimum: 30
+          maximum: 60
+
+    SceneListResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, project_id, items]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        project_id:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "./storyboard.schema.json#/$defs/Scene"
+
+    UpdateSceneRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        narration:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        onScreenText:
+          type: string
+          maxLength: 200
+        durationSec:
+          type: number
+          minimum: 1.0
+          maximum: 30.0
+        composition:
+          $ref: "./storyboard.schema.json#/$defs/SceneComposition"
+
+    RegenerateSceneRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        steps:
+          type: array
+          items:
+            type: string
+            enum: [tts, transcribe, render]
+          default: [tts, transcribe, render]
+
+    CreateJobRequest:
+      type: object
+      additionalProperties: false
+      required: [project_id, type]
+      properties:
+        project_id:
+          type: string
+          minLength: 1
+        type:
+          $ref: "./job.schema.json#/$defs/JobType"
+        scene_ids:
+          type: [array, "null"]
+          items:
+            type: string
+          default: null
+
+    JobListResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, items]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        items:
+          type: array
+          items:
+            $ref: "./job.schema.json"
