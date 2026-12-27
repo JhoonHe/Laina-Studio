@@ -205,6 +205,85 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /projects/{project_id}/media:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [Projects]
+      summary: Transmite un archivo WAV o MP4 del workspace del proyecto con soporte Range
+      description: >
+        Devuelve el contenido de un archivo relativo al workspace del proyecto,
+        restringido estrictamente a los directorios `audio/` y `output/` y a las
+        extensiones `.wav` (`audio/wav`) y `.mp4` (`video/mp4`). Admite
+        autenticación por `Authorization: Bearer` o query parameter `token`
+        (igual que `/ws/events`) para elementos `<Audio>` y `<video>` que no
+        pueden fijar cabeceras. Soporta `Range` con `206 Partial Content`.
+      operationId: getProjectMedia
+      security:
+        - SessionBearerAuth: []
+        - SessionQueryToken: []
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: Ruta relativa dentro de `audio/` u `output/` (p. ej. `audio/scene-01-<hash>.wav` o `output/video.mp4`).
+          schema:
+            type: string
+            minLength: 1
+        - name: token
+          in: query
+          required: false
+          description: Token de sesión (alternativa a Authorization Bearer para etiquetas multimedia).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Contenido completo del archivo solicitado
+          headers:
+            Accept-Ranges:
+              description: Unidad de rangos admitida (`bytes`)
+              schema:
+                type: string
+            Content-Length:
+              description: Tamaño completo del archivo en bytes
+              schema:
+                type: string
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: Contenido parcial del archivo solicitado (Range)
+          headers:
+            Accept-Ranges:
+              description: Unidad de rangos admitida (`bytes`)
+              schema:
+                type: string
+            Content-Range:
+              description: Rango de bytes servido y tamaño total
+              schema:
+                type: string
+          content:
+            audio/wav:
+              schema:
+                type: string
+                format: binary
+            video/mp4:
+              schema:
+                type: string
+                format: binary
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /projects/{project_id}/scenes:
     parameters:
       - $ref: "#/components/parameters/ProjectId"

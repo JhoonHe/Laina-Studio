@@ -116,6 +116,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Transmite un archivo WAV o MP4 del workspace del proyecto con soporte Range
+         * @description Devuelve el contenido de un archivo relativo al workspace del proyecto, restringido estrictamente a los directorios `audio/` y `output/` y a las extensiones `.wav` (`audio/wav`) y `.mp4` (`video/mp4`). Admite autenticación por `Authorization: Bearer` o query parameter `token` (igual que `/ws/events`) para elementos `<Audio>` y `<video>` que no pueden fijar cabeceras. Soporta `Range` con `206 Partial Content`.
+         */
+        get: operations["getProjectMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/scenes": {
         parameters: {
             query?: never;
@@ -1363,6 +1385,55 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getProjectMedia: {
+        parameters: {
+            query: {
+                /** @description Ruta relativa dentro de `audio/` u `output/` (p. ej. `audio/scene-01-<hash>.wav` o `output/video.mp4`). */
+                path: string;
+                /** @description Token de sesión (alternativa a Authorization Bearer para etiquetas multimedia). */
+                token?: string;
+            };
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contenido completo del archivo solicitado */
+            200: {
+                headers: {
+                    /** @description Unidad de rangos admitida (`bytes`) */
+                    "Accept-Ranges"?: string;
+                    /** @description Tamaño completo del archivo en bytes */
+                    "Content-Length"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": string;
+                    "video/mp4": string;
+                };
+            };
+            /** @description Contenido parcial del archivo solicitado (Range) */
+            206: {
+                headers: {
+                    /** @description Unidad de rangos admitida (`bytes`) */
+                    "Accept-Ranges"?: string;
+                    /** @description Rango de bytes servido y tamaño total */
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": string;
+                    "video/mp4": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listProjectScenes: {

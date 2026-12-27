@@ -1734,6 +1734,72 @@ def test_openapi_endpoints_status_codes_and_closed_payloads(
             == "NOT_FOUND"
         )
 
+        # -- Medios del proyecto: streaming con Range y contención ------------
+        media_workspace = (
+            Path(app.state.settings.laina_data_dir) / "projects" / project_id
+        )
+        (media_workspace / "audio").mkdir(parents=True, exist_ok=True)
+        (media_workspace / "output").mkdir(parents=True, exist_ok=True)
+        media_wav = b"RIFF" + bytes(range(128))
+        media_mp4 = b"\x00\x00\x00\x18ftypmp42" + bytes(range(128))
+        (media_workspace / "audio" / "scene-contract.wav").write_bytes(media_wav)
+        (media_workspace / "output" / "video.mp4").write_bytes(media_mp4)
+        media_path = "/projects/{project_id}/media"
+        media_url = f"/projects/{project_id}/media"
+
+        media_unauthorized = client.get(
+            media_url, params={"path": "audio/scene-contract.wav"}
+        )
+        assert media_unauthorized.status_code == 401
+        assert (
+            check(media_unauthorized, media_path, "get")["code"] == "UNAUTHORIZED"
+        )
+
+        media_bad_path = client.get(
+            media_url,
+            params={"path": "../storyboard.json"},
+            headers=HEADERS,
+        )
+        assert media_bad_path.status_code == 400
+        assert check(media_bad_path, media_path, "get")["code"] == "BAD_REQUEST"
+
+        media_missing = client.get(
+            media_url,
+            params={"path": "audio/no-existe.wav"},
+            headers=HEADERS,
+        )
+        assert media_missing.status_code == 404
+        assert check(media_missing, media_path, "get")["code"] == "NOT_FOUND"
+
+        media_operation = _load_openapi()["paths"][media_path]["get"]
+        media_ok = client.get(
+            media_url,
+            params={"path": "audio/scene-contract.wav"},
+            headers=HEADERS,
+        )
+        assert media_ok.status_code == 200
+        assert "200" in media_operation["responses"]
+        assert media_ok.content == media_wav
+        assert media_ok.headers["content-type"].startswith("audio/wav")
+        assert media_ok.headers.get("accept-ranges") == "bytes"
+        exercised.add(("get", media_path))
+
+        media_range = client.get(
+            media_url,
+            params={"path": "output/video.mp4", "token": TOKEN},
+            headers={"Range": "bytes=0-9"},
+        )
+        assert media_range.status_code == 206
+        assert "206" in media_operation["responses"]
+        assert media_range.content == media_mp4[:10]
+        assert (
+            media_range.headers.get("content-range")
+            == f"bytes 0-9/{len(media_mp4)}"
+        )
+        assert media_range.headers.get("accept-ranges") == "bytes"
+        assert media_range.headers["content-type"].startswith("video/mp4")
+        exercised.add(("get", media_path))
+
         patch_payload = {"title": "Título actualizado"}
         validate_openapi_request(patch_payload, "/projects/{project_id}", "patch")
         patched = client.patch(

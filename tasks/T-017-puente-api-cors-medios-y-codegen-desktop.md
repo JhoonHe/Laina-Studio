@@ -1,7 +1,7 @@
 ---
 id: T-017
 titulo: "Puente API: CORS local, endpoint de medios y codegen desktop"
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---

@@ -5,9 +5,11 @@
 - ``lifespan`` que ejecuta las migraciones Alembic al arrancar y
   ``checkpoint_wal(engine)`` + ``engine.dispose()`` al cerrar;
 - manejadores uniformes de error (``ErrorResponse``);
+- ``CORSMiddleware`` restringido a orígenes locales explícitos;
 - los routers de sistema (``/health``, ``/shutdown``), catálogo (``/catalog``),
-  proyectos (``/projects``), escenas (``/projects/{id}/scenes``), trabajos
-  (``/jobs``) y WebSocket (``/ws/events``);
+  proyectos (``/projects``), medios (``/projects/{id}/media``), escenas
+  (``/projects/{id}/scenes``), trabajos (``/jobs``) y WebSocket
+  (``/ws/events``);
 - inyección opcional de ``Settings``, ``EventBus``, motor SQLAlchemy, worker y
   hook de cierre de Uvicorn para pruebas.
 
@@ -23,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import Engine
 from starlette.concurrency import run_in_threadpool
 
@@ -32,6 +35,7 @@ from engine.api.events import EventBus
 from engine.api.routes.catalog import router as catalog_router
 from engine.api.routes.events import router as events_router
 from engine.api.routes.jobs import router as jobs_router
+from engine.api.routes.media import router as media_router
 from engine.api.routes.projects import router as projects_router
 from engine.api.routes.scenes import router as scenes_router
 from engine.api.routes.system import router as system_router
@@ -45,6 +49,33 @@ from engine.db.session import (
     run_migrations,
 )
 from engine.workers.job_worker import JobWorker
+
+# Orígenes locales explícitos del WebView de Tauri y del servidor de desarrollo
+# de Vite. Nunca se permite el comodín "*".
+CORS_ALLOW_ORIGINS: tuple[str, ...] = (
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+)
+CORS_ALLOW_METHODS: tuple[str, ...] = (
+    "GET",
+    "POST",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+)
+CORS_ALLOW_HEADERS: tuple[str, ...] = (
+    "Authorization",
+    "Content-Type",
+    "Range",
+)
+CORS_EXPOSE_HEADERS: tuple[str, ...] = (
+    "Content-Length",
+    "Content-Range",
+    "Accept-Ranges",
+)
 
 
 def create_app(
@@ -112,6 +143,14 @@ def create_app(
         version="1.0.0",
         lifespan=lifespan,
     )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(CORS_ALLOW_ORIGINS),
+        allow_methods=list(CORS_ALLOW_METHODS),
+        allow_headers=list(CORS_ALLOW_HEADERS),
+        expose_headers=list(CORS_EXPOSE_HEADERS),
+        allow_credentials=False,
+    )
 
     app.state.settings = resolved_settings
     app.state.event_bus = resolved_bus
@@ -127,6 +166,7 @@ def create_app(
     app.include_router(system_router)
     app.include_router(catalog_router)
     app.include_router(projects_router)
+    app.include_router(media_router)
     app.include_router(scenes_router)
     app.include_router(jobs_router)
     app.include_router(events_router)
