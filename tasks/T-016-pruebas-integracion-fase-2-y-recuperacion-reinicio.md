@@ -1,7 +1,7 @@
 ---
 id: T-016
 titulo: Pruebas E2E de Fase 2, conformidad OpenAPI y recuperación tras reinicio
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
