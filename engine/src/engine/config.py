@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
 
     # Servidor local: puerto loopback y token de sesión generado por Tauri/Rust.
-    laina_engine_port: int = Field(default=8765, ge=1, le=65535)
+    laina_engine_port: int = Field(default=8765, ge=0, le=65535)
     laina_session_token: SecretStr | None = None
 
     @field_validator("laina_data_dir", "laina_models_dir", "hf_home", mode="before")
