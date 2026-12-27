@@ -1,7 +1,7 @@
 ---
 id: T-004
 titulo: Interfaces de core, validador de catálogo y hash por escena
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
