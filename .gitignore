@@ -22,3 +22,7 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Rust / Tauri build artifacts
+app-desktop/src-tauri/target/
+app-desktop/src-tauri/gen/

@@ -1,7 +1,7 @@
 ---
 id: T-019
 titulo: "Host Rust Tauri: Windows Job Object y ciclo de vida del motor"
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---

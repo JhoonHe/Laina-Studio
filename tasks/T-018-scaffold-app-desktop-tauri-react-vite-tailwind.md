@@ -1,7 +1,7 @@
 ---
 id: T-018
 titulo: Scaffold de app-desktop con Tauri v2, React 19, Vite y Tailwind
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---
