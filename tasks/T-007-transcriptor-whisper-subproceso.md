@@ -1,7 +1,7 @@
 ---
 id: T-007
 titulo: Transcriptor faster-whisper en subproceso CUDA aislado
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
