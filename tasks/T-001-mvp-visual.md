@@ -1,7 +1,7 @@
 ---
 id: T-001
 titulo: MVP visual en Remotion con dos Style Packs
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---

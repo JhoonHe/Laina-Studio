@@ -1,7 +1,7 @@
 ---
 id: T-003
 titulo: Inicializar motor Python con uv y codegen desde contratos
-estado: pendiente
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---
