@@ -46,4 +46,16 @@ class CatalogValidationError(LainaError):
         super().__init__(message)
 
 
-__all__ = ["CatalogValidationError", "LainaError"]
+class JobCancelledError(LainaError):
+    """El trabajo fue cancelado cooperativamente (usuario o apagado ordenado).
+
+    El ``Pipeline`` la lanza cuando ``cancel_check`` devuelve ``True`` antes de
+    iniciar una fase o procesar una escena. La capa ``workers/`` la traduce a la
+    transición correcta (``cancelled`` ante una cancelación explícita o ``pending``
+    ante un apagado ordenado).
+    """
+
+    code = "JOB_CANCELLED"
+
+
+__all__ = ["CatalogValidationError", "JobCancelledError", "LainaError"]

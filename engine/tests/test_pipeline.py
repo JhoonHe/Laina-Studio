@@ -21,9 +21,10 @@ import pytest
 
 from engine.cli import build_arg_parser, load_storyboard
 from engine.core.catalog_validator import CatalogValidator
-from engine.core.errors import CatalogValidationError, LainaError
+from engine.core.errors import CatalogValidationError, JobCancelledError, LainaError
 from engine.core.hashing import hash_audio
 from engine.core.models.event import Event
+from engine.core.models.job import JobPhase
 from engine.core.models.storyboard import CaptionWord, SceneAudio, Storyboard
 from engine.core.pipeline import Pipeline, PipelineError
 from engine.providers.renderer_remotion import RemotionRenderer
@@ -389,6 +390,90 @@ def test_pipeline_validates_storyboard_against_catalog(
 
     with pytest.raises(CatalogValidationError):
         run(pipeline.run(storyboard=tampered, output_path=tmp_path / "video.mp4"))
+
+
+# -- run_phases (ejecución parcial y cancelación cooperativa) ----------
+
+
+def test_run_phases_only_runs_requested_phases(
+    storyboard: Storyboard, tmp_path: Path
+) -> None:
+    log: list[str] = []
+    pipeline = build_pipeline(storyboard=storyboard, log=log, workspace=tmp_path)
+
+    result = run(pipeline.run_phases([JobPhase.tts], storyboard=storyboard))
+
+    assert any(item.startswith("tts:") for item in log)
+    assert not any(item.startswith("transcribe:") for item in log)
+    assert "render" not in log
+    assert result.output_video_path == ""
+
+
+def test_run_phases_regenerates_only_listed_scene(
+    storyboard: Storyboard, tmp_path: Path
+) -> None:
+    log: list[str] = []
+    prepared = storyboard.model_copy(deep=True)
+    for scene in prepared.scenes:
+        scene.audio = make_audio(scene.id)
+        scene.captions = list(GOOD_WORDS)
+
+    pipeline = build_pipeline(storyboard=prepared, log=log, workspace=tmp_path)
+
+    result = run(
+        pipeline.run_phases(
+            [JobPhase.tts, JobPhase.transcribe, JobPhase.render],
+            storyboard=prepared,
+            scene_ids=["scene-02"],
+            force_scene_steps=["tts", "transcribe"],
+            output_path=tmp_path / "out" / "video.mp4",
+        )
+    )
+
+    # Solo la escena listada se re-sintetiza y re-transcribe; el resto conserva
+    # su caché (audio y captions) intactos.
+    assert [item for item in log if item.startswith("tts:")] == ["tts:scene-02"]
+    assert [item for item in log if item.startswith("transcribe:")] == [
+        "transcribe:audio/scene-02.wav"
+    ]
+    for scene in result.storyboard.scenes:
+        assert scene.audio is not None
+        assert scene.captions
+    assert result.output_video_path == str(tmp_path / "out" / "video.mp4")
+
+
+def test_run_phases_cancels_cooperatively_without_job_failed(
+    storyboard: Storyboard, tmp_path: Path
+) -> None:
+    log: list[str] = []
+    events: list[Event] = []
+    pipeline = Pipeline(
+        script_provider=RecordingScriptProvider(storyboard, log),
+        tts_provider=RecordingTTSProvider(log),
+        transcriber=RecordingTranscriber(log),
+        renderer=RecordingRenderer(log),
+        workspace=tmp_path,
+        on_event=events.append,
+        cancel_check=lambda: True,
+    )
+
+    with pytest.raises(JobCancelledError) as exc:
+        run(pipeline.run_phases([JobPhase.tts], storyboard=storyboard))
+
+    assert exc.value.code == "JOB_CANCELLED"
+    # La cancelación no debe emitir ``job.failed``.
+    assert not any(e.type.value == "job.failed" for e in events)
+
+
+def test_run_phases_requires_storyboard_without_script(
+    storyboard: Storyboard, tmp_path: Path
+) -> None:
+    log: list[str] = []
+    pipeline = build_pipeline(storyboard=storyboard, log=log, workspace=tmp_path)
+
+    with pytest.raises(PipelineError) as exc:
+        run(pipeline.run_phases([JobPhase.tts]))
+    assert exc.value.code == "PIPELINE_INVALID_INPUT"
 
 
 # -- VRAM --------------------------------------------------------------

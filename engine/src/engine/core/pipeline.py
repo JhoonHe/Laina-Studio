@@ -7,7 +7,7 @@ Ejecuta estrictamente en secuencia las fases::
 sin solapar nunca dos tareas pesadas de GPU y con caché incremental por escena
 (audio y subtítulos). Depende **exclusivamente** de los protocolos de
 ``engine/core/interfaces.py``; las implementaciones concretas se inyectan desde
-el composition root (``engine/cli.py`` o, en el futuro, ``engine/api/``).
+el composition root (``engine/cli.py`` o ``engine/api/dependencies.py``).
 
 Reglas implementadas aquí:
 
@@ -16,23 +16,31 @@ Reglas implementadas aquí:
   efímero que termina al acabar y el render usa NVENC; no coexisten dos cargas
   de GPU.
 - **Caché incremental:** el storyboard (con audio y subtítulos) se persiste en
-  ``<workspace>/storyboard.json`` tras cada fase; al re-ejecutar, el proveedor de
-  voz reutiliza el WAV por ``contentHash`` y la transcripción omite escenas que
-  ya tienen subtítulos.
+  ``<workspace>/storyboard.json`` de forma **atómica** (archivo temporal +
+  ``os.replace``) tras cada escena de ``tts``/``transcribe`` y tras cada fase;
+  al re-ejecutar, el proveedor de voz reutiliza el WAV por ``contentHash`` y la
+  transcripción omite escenas que ya tienen subtítulos.
+- **Ejecución parcial:** ``run_phases`` permite ejecutar un subconjunto de fases
+  (p. ej. regeneración por escena) respetando la cancelación cooperativa y
+  sincronizando ``on_checkpoint`` con SQLite.
 - **Eventos:** emite ``job.started``, ``job.phase_changed``, ``job.progress``,
   ``job.scene_completed``, ``job.oom_retry``, ``job.completed`` y ``job.failed``
   conformes a ``contracts/event.schema.json`` a través del callback ``on_event``.
 - **OOM:** el reintento único con perfil ligero lo realizan los proveedores
   (``max_oom_retries = 1``); el orquestador detecta el fallo final de VRAM,
-  registra ``oom_retried`` y el perfil de fallback del renderer, y emite
-  ``job.oom_retry`` antes de fallar con código ``OOM_ERROR``.
+  registra ``oom_retried`` y el perfil de fallback (del transcriptor o del
+  renderer), y emite ``job.oom_retry`` antes de fallar con código ``OOM_ERROR``.
+- **Cancelación cooperativa:** antes de cada fase y de cada escena de
+  ``tts``/``transcribe`` se evalúa ``cancel_check()``; si devuelve ``True`` se
+  lanza ``JobCancelledError`` (sin emitir ``job.failed``).
 """
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -40,7 +48,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from engine.core.catalog_validator import CatalogValidator
-from engine.core.errors import LainaError
+from engine.core.errors import JobCancelledError, LainaError
 from engine.core.interfaces import Renderer, ScriptProvider, TTSProvider, Transcriber
 from engine.core.models.event import Event, EventPayload, EventPhase, EventType
 from engine.core.models.job import FallbackProfile, JobPhase
@@ -54,10 +62,24 @@ PHASE_PROGRESS: dict[JobPhase, tuple[float, float]] = {
     JobPhase.render: (0.75, 1.0),
 }
 
+# Orden canónico de las fases ejecutables del pipeline.
+PIPELINE_PHASES: tuple[JobPhase, ...] = (
+    JobPhase.script,
+    JobPhase.tts,
+    JobPhase.transcribe,
+    JobPhase.render,
+)
+_PHASE_ORDER: dict[JobPhase, int] = {
+    phase: index for index, phase in enumerate(PIPELINE_PHASES)
+}
+
 STORYBOARD_FILENAME = "storyboard.json"
 
 # Muestreador opcional de VRAM (MB usados) para el informe de Fase 1.
 VramSampler = Callable[[], float | None]
+
+# Callback de checkpoint: el worker lo usa para sincronizar SQLite.
+CheckpointCallback = Callable[[Storyboard, JobPhase, float], None]
 
 
 def _now_utc() -> datetime:
@@ -96,6 +118,10 @@ class Pipeline:
         validator: CatalogValidator | None = None,
         on_event: Callable[[Event], None] | None = None,
         vram_sampler: VramSampler | None = None,
+        job_id: str | None = None,
+        project_id: str | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+        on_checkpoint: CheckpointCallback | None = None,
     ) -> None:
         self._script_provider = script_provider
         self._tts_provider = tts_provider
@@ -106,11 +132,18 @@ class Pipeline:
         self._on_event = on_event
         self._vram_sampler = vram_sampler
 
+        # Contexto opcional de trabajo (para eventos y sincronización con SQLite).
+        self._job_id = job_id
+        self._project_id = project_id
+        self._cancel_check = cancel_check
+        self._on_checkpoint = on_checkpoint
+
         self._seq = 0
         self._timings: dict[str, float] = {}
         self._peak_vram_mb: float | None = None
         self._oom_retried = False
         self._oom_fallback_profile: FallbackProfile | None = None
+        self._current_phase: JobPhase | None = None
 
     # -- API pública ----------------------------------------------------
 
@@ -125,13 +158,60 @@ class Pipeline:
 
         Se debe indicar exactamente uno de ``topic`` (genera el guion) o
         ``storyboard`` (reutiliza un guion existente, que igualmente se valida
-        contra el catálogo).
+        contra el catálogo). Mantiene la firma pública original para ``cli.py``
+        y ``test_pipeline.py``.
         """
         if (topic is None) == (storyboard is None):
             raise PipelineError(
                 "Indica exactamente uno de `topic` o `storyboard`.",
                 code="PIPELINE_INVALID_INPUT",
             )
+        return await self.run_phases(
+            PIPELINE_PHASES,
+            topic=topic,
+            storyboard=storyboard,
+            output_path=output_path,
+        )
+
+    async def run_phases(
+        self,
+        phases: Sequence[JobPhase],
+        *,
+        topic: str | None = None,
+        storyboard: Storyboard | None = None,
+        scene_ids: Sequence[str] | None = None,
+        output_path: Path | None = None,
+        force_scene_steps: Sequence[str] | None = None,
+    ) -> PipelineResult:
+        """Ejecuta exclusivamente las fases solicitadas, en orden estricto.
+
+        - ``script``: genera el guion a partir de ``topic`` o valida el
+          ``storyboard`` proporcionado.
+        - ``tts``/``transcribe``: procesan solo las escenas de ``scene_ids`` si
+          se indica (regeneración parcial), dejando intacta la caché del resto.
+        - ``render``: compone el MP4 en ``output_path``.
+        - ``force_scene_steps``: pasos cuyos artefactos se invalidan en las
+          escenas listadas antes de re-ejecutar (``tts`` limpia audio + captions,
+          ``transcribe`` limpia captions).
+        - Evalúa ``cancel_check()`` antes de cada fase y de cada escena; si
+          devuelve ``True`` lanza ``JobCancelledError``.
+        """
+        requested = self._normalize_phases(phases)
+        if JobPhase.script in requested:
+            if topic is None and storyboard is None:
+                raise PipelineError(
+                    "La fase `script` requiere `topic` o `storyboard`.",
+                    code="PIPELINE_INVALID_INPUT",
+                )
+        elif storyboard is None:
+            raise PipelineError(
+                "Las fases solicitadas requieren un `storyboard` existente.",
+                code="PIPELINE_INVALID_INPUT",
+            )
+
+        current = storyboard
+        if current is not None and scene_ids is not None:
+            current = self._invalidate_scenes(current, scene_ids, force_scene_steps)
 
         self._emit(
             EventType.job_started,
@@ -139,17 +219,22 @@ class Pipeline:
             phase=JobPhase.queued,
         )
         started = time.perf_counter()
+        output_video_path = ""
 
         try:
-            if storyboard is None:
-                assert topic is not None  # garantizado por la validación anterior
-                storyboard = await self._run_script(topic)
-            else:
-                storyboard = await self._validate_storyboard(storyboard)
-
-            storyboard = await self._run_tts(storyboard)
-            storyboard = await self._run_transcribe(storyboard)
-            output = await self._run_render(storyboard, output_path)
+            for phase in requested:
+                self._check_cancelled()
+                if phase is JobPhase.script:
+                    if topic is not None:
+                        current = await self._run_script(topic)
+                    else:
+                        current = await self._validate_storyboard(current)
+                elif phase is JobPhase.tts:
+                    current = await self._run_tts(current, scene_ids)
+                elif phase is JobPhase.transcribe:
+                    current = await self._run_transcribe(current, scene_ids)
+                elif phase is JobPhase.render:
+                    output_video_path = await self._run_render(current, output_path)
 
             self._timings["total"] = time.perf_counter() - started
             self._emit(
@@ -157,19 +242,39 @@ class Pipeline:
                 "Video generado correctamente.",
                 phase=JobPhase.completed,
                 progress=1.0,
-                payload=EventPayload(output_video_path=output),
+                payload=EventPayload(output_video_path=output_video_path or None),
             )
             return PipelineResult(
-                storyboard=storyboard,
-                output_video_path=output,
+                storyboard=current,
+                output_video_path=output_video_path,
                 timings=dict(self._timings),
                 oom_retried=self._oom_retried,
                 oom_fallback_profile=self._oom_fallback_profile,
                 peak_vram_mb=self._peak_vram_mb,
             )
+        except JobCancelledError:
+            # No emite ``job.failed``: la cancelación la resuelve el worker.
+            raise
         except LainaError as exc:
             self._handle_failure(exc)
             raise
+
+    # -- Estado observable para el worker --------------------------------
+
+    @property
+    def oom_retried(self) -> bool:
+        """Indica si se agotó el reintento único con perfil ligero."""
+        return self._oom_retried
+
+    @property
+    def oom_fallback_profile(self) -> FallbackProfile | None:
+        """Perfil ligero aplicado tras un fallo de GPU/VRAM (o ``None``)."""
+        return self._oom_fallback_profile
+
+    @property
+    def current_phase(self) -> JobPhase | None:
+        """Última fase iniciada (útil para reportar el ``phase`` de un error)."""
+        return self._current_phase
 
     # -- Fases ----------------------------------------------------------
 
@@ -177,21 +282,31 @@ class Pipeline:
         async with self._phase(JobPhase.script):
             storyboard = await self._script_provider.generate(topic=topic)
             self._validate_storyboard_inline(storyboard)
-            self._persist_storyboard(storyboard)
+            self._checkpoint(
+                storyboard, JobPhase.script, PHASE_PROGRESS[JobPhase.script][1]
+            )
         return storyboard
 
     async def _validate_storyboard(self, storyboard: Storyboard) -> Storyboard:
         async with self._phase(JobPhase.script):
             self._validate_storyboard_inline(storyboard)
-            self._persist_storyboard(storyboard)
+            self._checkpoint(
+                storyboard, JobPhase.script, PHASE_PROGRESS[JobPhase.script][1]
+            )
         return storyboard
 
-    async def _run_tts(self, storyboard: Storyboard) -> Storyboard:
+    async def _run_tts(
+        self, storyboard: Storyboard, scene_ids: Sequence[str] | None
+    ) -> Storyboard:
         voice = storyboard.voice
         audio_dir = self._workspace / "audio"
+        wanted = set(scene_ids) if scene_ids is not None else None
         async with self._phase(JobPhase.tts):
             total = max(1, len(storyboard.scenes))
             for index, scene in enumerate(storyboard.scenes):
+                if wanted is not None and scene.id not in wanted:
+                    continue
+                self._check_cancelled()
                 audio = await self._tts_provider.synthesize(
                     scene=scene,
                     voice=voice,
@@ -201,13 +316,23 @@ class Pipeline:
                 scene.audio = audio
                 scene.actualDurationSec = audio.durationSec
                 self._emit_scene(JobPhase.tts, scene, index, total)
-        self._persist_storyboard(storyboard)
+                self._checkpoint(
+                    storyboard,
+                    JobPhase.tts,
+                    self._scene_progress(JobPhase.tts, index, total),
+                )
         return storyboard
 
-    async def _run_transcribe(self, storyboard: Storyboard) -> Storyboard:
+    async def _run_transcribe(
+        self, storyboard: Storyboard, scene_ids: Sequence[str] | None
+    ) -> Storyboard:
+        wanted = set(scene_ids) if scene_ids is not None else None
         async with self._phase(JobPhase.transcribe):
             total = max(1, len(storyboard.scenes))
             for index, scene in enumerate(storyboard.scenes):
+                if wanted is not None and scene.id not in wanted:
+                    continue
+                self._check_cancelled()
                 if scene.audio is None:
                     raise PipelineError(
                         f"La escena '{scene.id}' no tiene audio; ejecuta la fase de voz.",
@@ -219,8 +344,33 @@ class Pipeline:
                 captions = await self._transcriber.transcribe(audio=scene.audio)
                 scene.captions = captions
                 self._emit_scene(JobPhase.transcribe, scene, index, total)
-        self._persist_storyboard(storyboard)
+                self._checkpoint(
+                    storyboard,
+                    JobPhase.transcribe,
+                    self._scene_progress(JobPhase.transcribe, index, total),
+                )
         return storyboard
+
+    async def _run_render(
+        self, storyboard: Storyboard, output_path: Path | None
+    ) -> str:
+        resolved_output = (
+            Path(output_path) if output_path is not None else self._default_output_path()
+        )
+        resolved_output.parent.mkdir(parents=True, exist_ok=True)
+        async with self._phase(JobPhase.render):
+            output = await self._renderer.render(
+                storyboard=storyboard, output_path=resolved_output
+            )
+        self._checkpoint(
+            storyboard, JobPhase.render, PHASE_PROGRESS[JobPhase.render][1]
+        )
+        return output
+
+    # -- Soporte --------------------------------------------------------
+
+    def _default_output_path(self) -> Path:
+        return self._workspace / "output" / "video.mp4"
 
     def _normalize_audio_path(self, audio: SceneAudio) -> SceneAudio:
         """Deja ``SceneAudio.path`` relativo al workspace, con ``audio/`` incluido.
@@ -251,39 +401,72 @@ class Pipeline:
             parts = ["audio", *parts]
         return audio.model_copy(update={"path": "/".join(parts)})
 
-    async def _run_render(
-        self, storyboard: Storyboard, output_path: Path | None
-    ) -> str:
-        resolved_output = (
-            Path(output_path) if output_path is not None else self._default_output_path()
-        )
-        resolved_output.parent.mkdir(parents=True, exist_ok=True)
-        async with self._phase(JobPhase.render):
-            output = await self._renderer.render(
-                storyboard=storyboard, output_path=resolved_output
-            )
-        self._persist_storyboard(storyboard)
-        return output
+    def _normalize_phases(self, phases: Sequence[JobPhase]) -> list[JobPhase]:
+        """Deduped, valida y ordena las fases según el orden canónico."""
+        result: list[JobPhase] = []
+        for phase in phases:
+            resolved = phase if isinstance(phase, JobPhase) else JobPhase(str(phase))
+            if resolved in _PHASE_ORDER and resolved not in result:
+                result.append(resolved)
+        result.sort(key=lambda item: _PHASE_ORDER[item])
+        return result
 
-    # -- Soporte --------------------------------------------------------
+    def _invalidate_scenes(
+        self,
+        storyboard: Storyboard,
+        scene_ids: Sequence[str],
+        force_scene_steps: Sequence[str] | None,
+    ) -> Storyboard:
+        """Limpia artefactos de las escenas listadas según ``force_scene_steps``."""
+        steps = set(force_scene_steps or ())
+        ids = set(scene_ids or ())
+        if not ids:
+            return storyboard
+        for scene in storyboard.scenes:
+            if scene.id not in ids:
+                continue
+            if "tts" in steps:
+                scene.audio = None
+                scene.actualDurationSec = None
+                scene.captions = []
+            elif "transcribe" in steps:
+                scene.captions = []
+        return storyboard
 
-    def _default_output_path(self) -> Path:
-        return self._workspace / "output" / "video.mp4"
+    def _scene_progress(self, phase: JobPhase, index: int, total: int) -> float:
+        return PHASE_PROGRESS[phase][0] + (
+            PHASE_PROGRESS[phase][1] - PHASE_PROGRESS[phase][0]
+        ) * ((index + 1) / total)
 
     def _validate_storyboard_inline(self, storyboard: Storyboard) -> None:
         if self._validator is not None:
             self._validator.validate_storyboard(storyboard)
 
+    def _checkpoint(
+        self, storyboard: Storyboard, phase: JobPhase, progress: float
+    ) -> None:
+        """Persiste el storyboard de forma atómica y notifica al worker."""
+        self._persist_storyboard(storyboard)
+        if self._on_checkpoint is not None:
+            self._on_checkpoint(storyboard, phase, progress)
+
+    def _check_cancelled(self) -> None:
+        if self._cancel_check is not None and self._cancel_check():
+            raise JobCancelledError("Trabajo cancelado.")
+
     def _persist_storyboard(self, storyboard: Storyboard) -> None:
         self._workspace.mkdir(parents=True, exist_ok=True)
         target = self._workspace / STORYBOARD_FILENAME
-        target.write_text(
+        tmp = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
+        tmp.write_text(
             storyboard.model_dump_json(indent=2),
             encoding="utf-8",
         )
+        os.replace(tmp, target)
 
     @asynccontextmanager
     async def _phase(self, phase: JobPhase):
+        self._current_phase = phase
         self._emit(
             EventType.job_phase_changed,
             f"Fase iniciada: {phase.value}.",
@@ -309,14 +492,11 @@ class Pipeline:
     def _emit_scene(
         self, phase: JobPhase, scene: Any, index: int, total: int
     ) -> None:
-        progress = PHASE_PROGRESS[phase][0] + (
-            PHASE_PROGRESS[phase][1] - PHASE_PROGRESS[phase][0]
-        ) * ((index + 1) / total)
         self._emit(
             EventType.job_scene_completed,
             f"Escena '{scene.id}' completada.",
             phase=phase,
-            progress=progress,
+            progress=self._scene_progress(phase, index, total),
             scene_id=scene.id,
         )
 
@@ -339,6 +519,8 @@ class Pipeline:
             timestamp=_now_utc(),
             type=type_,
             message=message,
+            job_id=self._job_id,
+            project_id=self._project_id,
             phase=EventPhase(phase.value) if phase is not None else None,
             progress=progress,
             scene_id=scene_id,
@@ -359,7 +541,7 @@ class Pipeline:
     def _handle_failure(self, exc: LainaError) -> None:
         if exc.code == "OOM_ERROR":
             self._oom_retried = True
-            self._oom_fallback_profile = self._detect_render_fallback()
+            self._oom_fallback_profile = self._detect_fallback_profile()
             self._emit(
                 EventType.job_oom_retry,
                 "Fallo de GPU/VRAM; el reintento con perfil ligero se agotó.",
@@ -379,19 +561,27 @@ class Pipeline:
             payload=EventPayload(error_code=exc.code, error_message=exc.message),
         )
 
-    def _detect_render_fallback(self) -> FallbackProfile | None:
-        profile = getattr(self._renderer, "last_fallback_profile", None)
-        if isinstance(profile, dict):
-            try:
-                return FallbackProfile.model_validate(profile)
-            except Exception:  # noqa: BLE001 - el perfil es informativo
-                return None
+    def _detect_fallback_profile(self) -> FallbackProfile | None:
+        """Inspecciona ``last_fallback_profile`` del transcriptor y del renderer."""
+        for provider in (self._transcriber, self._renderer):
+            profile = getattr(provider, "last_fallback_profile", None)
+            if profile is None:
+                continue
+            if isinstance(profile, FallbackProfile):
+                return profile
+            if isinstance(profile, dict):
+                try:
+                    return FallbackProfile.model_validate(profile)
+                except Exception:  # noqa: BLE001 - el perfil es informativo
+                    continue
         return None
 
 
 __all__ = [
     "PHASE_PROGRESS",
+    "PIPELINE_PHASES",
     "STORYBOARD_FILENAME",
+    "CheckpointCallback",
     "Pipeline",
     "PipelineError",
     "PipelineResult",

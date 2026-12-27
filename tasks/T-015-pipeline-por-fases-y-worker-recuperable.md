@@ -1,7 +1,7 @@
 ---
 id: T-015
 titulo: Extensión incremental de Pipeline y worker persistente con recuperación
-estado: pendiente
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---
