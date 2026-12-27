@@ -2,7 +2,7 @@
   "schema_version": "1.0.0",
   "selected": {
     "provider": "kokoro",
-    "voiceId": "ef_dora",
+    "voiceId": "em_santa",
     "speed": 1.0
   },
   "kokoro": {
@@ -36,7 +36,7 @@
       "peak": 0.795,
       "rms": 0.0645,
       "asr_wer_reference": 0.031,
-      "selected": true
+      "selected": false
     },
     "em_alex": {
       "gender": "masculina",
@@ -58,14 +58,107 @@
       "peak": 0.8154,
       "rms": 0.0721,
       "asr_wer_reference": 0.042,
-      "selected": false
+      "selected": true
+    }
+  },
+  "voice_blending": {
+    "provider": "kokoro",
+    "engine": "kokoro-onnx",
+    "device": "cpu",
+    "description": "Perfiles locales adicionales para Kokoro en CPU. Cada perfil combina estilos de voices-v1.0.bin mediante media ponderada (kokoro-onnx get_voice_style + numpy) con pesos que suman 1.0; el vector resultante se pasa como voice al sintetizar.",
+    "espeak_language": "es",
+    "profiles": {
+      "em_santa_70_em_alex_30": {
+        "label": "70% em_santa + 30% em_alex",
+        "gender": "masculina",
+        "language": "es",
+        "components": [
+          {
+            "voice": "em_santa",
+            "weight": 0.7
+          },
+          {
+            "voice": "em_alex",
+            "weight": 0.3
+          }
+        ],
+        "default": false,
+        "kind": "perfil_local_adicional"
+      },
+      "em_santa_80_ef_dora_20": {
+        "label": "80% em_santa + 20% ef_dora",
+        "gender": "mixta",
+        "language": "es",
+        "components": [
+          {
+            "voice": "em_santa",
+            "weight": 0.8
+          },
+          {
+            "voice": "ef_dora",
+            "weight": 0.2
+          }
+        ],
+        "default": false,
+        "kind": "perfil_local_adicional"
+      }
     }
   },
   "alternatives": {
     "edge_tts": {
       "provider": "edge_tts",
       "allowed": "solo pruebas o uso personal",
-      "default": false
+      "default": false,
+      "optional_voices": [
+        {
+          "voiceId": "es-CO-SalomeNeural",
+          "locale": "es-CO",
+          "country": "Colombia",
+          "gender": "femenina"
+        },
+        {
+          "voiceId": "es-CO-GonzaloNeural",
+          "locale": "es-CO",
+          "country": "Colombia",
+          "gender": "masculina"
+        },
+        {
+          "voiceId": "es-MX-DaliaNeural",
+          "locale": "es-MX",
+          "country": "México",
+          "gender": "femenina"
+        },
+        {
+          "voiceId": "es-MX-JorgeNeural",
+          "locale": "es-MX",
+          "country": "México",
+          "gender": "masculina"
+        },
+        {
+          "voiceId": "es-ES-ElviraNeural",
+          "locale": "es-ES",
+          "country": "España",
+          "gender": "femenina"
+        },
+        {
+          "voiceId": "es-ES-AlvaroNeural",
+          "locale": "es-ES",
+          "country": "España",
+          "gender": "masculina"
+        },
+        {
+          "voiceId": "es-AR-ElenaNeural",
+          "locale": "es-AR",
+          "country": "Argentina",
+          "gender": "femenina"
+        },
+        {
+          "voiceId": "es-AR-TomasNeural",
+          "locale": "es-AR",
+          "country": "Argentina",
+          "gender": "masculina"
+        }
+      ]
     },
     "piper_fallback": {
       "provider": "piper",

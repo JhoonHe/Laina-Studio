@@ -3,7 +3,7 @@
 - **Fecha:** 2026-12-26
 - **Tarea:** `T-002-prueba-voz-kokoro.md`
 - **Alcance:** validación de `kokoro-onnx` en CPU para español y selección de la voz por defecto del MVP.
-- **Estado:** aprobada; voz seleccionada **`ef_dora`** (`provider: "kokoro"`, `speed: 1.0`).
+- **Estado:** aprobada; voz seleccionada **`em_santa`** (`provider: "kokoro"`, `speed: 1.0`).
 
 ## 1. Entorno y método
 
@@ -37,22 +37,44 @@ El script lee exclusivamente `LAINA_MODELS_DIR` (o `--models-dir`), no contiene 
 
 | Voz | Género | Duración WAV | Muestreo | Tiempo de síntesis | RTF | Pico | RMS | WER ASR de control |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **`ef_dora`** | femenina | 36.005 s | 24 000 Hz mono PCM16 | 11.75 s | 0.326 | 0.795 | 0.0645 | **3.1 %** |
+| `ef_dora` | femenina | 36.005 s | 24 000 Hz mono PCM16 | 11.75 s | 0.326 | 0.795 | 0.0645 | 3.1 % |
 | `em_alex` | masculina | 36.026 s | 24 000 Hz mono PCM16 | 11.50 s | 0.319 | 0.677 | 0.0702 | 4.2 % |
-| `em_santa` | masculina | 35.791 s | 24 000 Hz mono PCM16 | 11.26 s | 0.315 | 0.815 | 0.0721 | 4.2 % |
+| **`em_santa`** | masculina | 35.791 s | 24 000 Hz mono PCM16 | 11.26 s | 0.315 | 0.815 | 0.0721 | 4.2 % |
 
 - Los tres WAV quedan dentro del rango objetivo de 30–40 s, sin clipping (`clipping_frac = 0`), con nivel medio similar (~−23 dBFS) y sin componente DC apreciable (`|DC| < 0.0004`).
 - **RTF ~0.32** en CPU: sintetizar 36 s tarda ~11.5 s, es decir, ~3.1× más rápido que tiempo real; el coste es prácticamente idéntico entre voces.
 - **Control de inteligibilidad (complementario, no forma parte del pipeline):** se transcribieron los tres WAV en CPU con `faster-whisper small` (`int8`, `language=es`) y se calculó el WER por palabras contra el guion. Los únicos errores en `ef_dora` fueron `necesitas → necesita` y `Pruébalo → Prueba lo`; en `em_alex` los mismos; en `em_santa` además `las → a las` y `necesitas → necesitan`. No se detectaron omisiones ni palabras ininteligibles.
-- **Limitación:** esta evaluación es objetiva y automatizada (métricas de señal, fonemización y ASR de control); la escucha humana final de las muestras (`%TEMP%\laina-voice-test`) sigue recomendada antes de congelar la voz para producción.
+- **Escucha humana (prueba auditiva):** completada el 2026-12-26; **`em_santa`** fue la voz que sonó más natural, por lo que se elige como voz local por defecto. Las métricas objetivas de las tres voces son muy cercanas, de modo que la decisión final se apoya en la percepción auditiva.
 
 ## 4. Voz elegida
 
-**`ef_dora`** (`provider: "kokoro"`, `voiceId: "ef_dora"`, `speed: 1.0`) queda registrada en `presets/voices.json`:
+**`em_santa`** (`provider: "kokoro"`, `voiceId: "em_santa"`, `speed: 1.0`) queda registrada en `presets/voices.json`:
 
-- Menor WER de control (3.1 %), sin clipping y con pico saludable (0.795).
-- Voz femenina clara y neutra, adecuada para divulgación en español; duración estable (36.0 s) dentro del rango 30–40 s.
-- `em_alex` queda como alternativa masculina cercana (WER 4.2 %, pico más bajo 0.677); `em_santa` no se elige por pico más alto y errores adicionales de número/artículo en la prueba.
+- Fue la voz más natural en la prueba auditiva humana (criterio decisivo).
+- Métricas objetivas sólidas: menor RTF (0.315), duración estable (35.8 s) dentro del rango 30–40 s, sin clipping y WER de control 4.2 %.
+- `ef_dora` (femenina, WER 3.1 %) y `em_alex` (masculina, pico 0.677) quedan como alternativas cercanas en `candidates`, no seleccionadas por defecto.
+
+### 4.1. Mezclas de voces (voice blending) para Kokoro en CPU
+
+`presets/voices.json` incluye el bloque `voice_blending` con perfiles locales adicionales, documentados como **no predeterminados** (`default: false`, `kind: "perfil_local_adicional"`). Se construyen combinando los estilos de `voices-v1.0.bin` con media ponderada (`get_voice_style` + `numpy`, pesos que suman 1.0) y pasando el vector resultante como `voice` a `kokoro-onnx` en CPU:
+
+| Perfil | Composición | Género | Estado |
+| --- | --- | --- | --- |
+| `em_santa_70_em_alex_30` | 70 % `em_santa` + 30 % `em_alex` | masculina | perfil local adicional |
+| `em_santa_80_ef_dora_20` | 80 % `em_santa` + 20 % `ef_dora` | mixta | perfil local adicional |
+
+Estos perfiles no sustituyen a `em_santa` como voz por defecto; requieren evaluación auditiva propia antes de usarse en producción.
+
+### 4.2. Voces opcionales para `edge-tts` (reutilizables en T-006)
+
+`presets/voices.json` registra en `alternatives.edge_tts.optional_voices` el catálogo de voces opcionales en español para `edge-tts`, que sigue restringido a **solo pruebas o uso personal** (`default: false`):
+
+| País | Locale | Voces |
+| --- | --- | --- |
+| Colombia | `es-CO` | `es-CO-SalomeNeural` (femenina), `es-CO-GonzaloNeural` (masculina) |
+| México | `es-MX` | `es-MX-DaliaNeural` (femenina), `es-MX-JorgeNeural` (masculina) |
+| España | `es-ES` | `es-ES-ElviraNeural` (femenina), `es-ES-AlvaroNeural` (masculina) |
+| Argentina | `es-AR` | `es-AR-ElenaNeural` (femenina), `es-AR-TomasNeural` (masculina) |
 
 ## 5. Licencias y riesgos
 

@@ -1,7 +1,7 @@
 ---
 id: T-002
 titulo: Prueba y selección de voz en español con Kokoro local
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---
