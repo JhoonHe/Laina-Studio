@@ -1,7 +1,7 @@
 ---
 id: T-010
 titulo: Capa de persistencia SQLite (WAL), SQLAlchemy 2 y Alembic
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---

@@ -1,7 +1,7 @@
 ---
 id: T-011
 titulo: Bus de eventos tipado y canal WebSocket /ws/events
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-26
 ---
