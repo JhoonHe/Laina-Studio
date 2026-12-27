@@ -2,12 +2,12 @@ import { useState } from 'react';
 import type { Project } from './api/client';
 import { ErrorBanner } from './components/ErrorBanner';
 import { TopBar, type MainView } from './components/TopBar';
-import { StatusBadge, PROJECT_STATUS_META } from './components/StatusBadge';
 import { DiagnosticsModal } from './features/diagnostics/DiagnosticsModal';
+import { ProjectStudioView } from './features/editor/ProjectStudioView';
 import { ProjectsView } from './features/projects/ProjectsView';
 import { StudioProvider, useStudio } from './state/StudioContext';
 
-function StudioPlaceholder({ project, onBack }: { project: Project | null; onBack: () => void }) {
+function StudioWorkspace({ project, onBack }: { project: Project | null; onBack: () => void }) {
   if (!project) {
     return (
       <section className="mx-auto w-full max-w-3xl px-4 py-10 text-center text-slate-300">
@@ -27,23 +27,7 @@ function StudioPlaceholder({ project, onBack }: { project: Project | null; onBac
     );
   }
 
-  const meta = PROJECT_STATUS_META[project.status as keyof typeof PROJECT_STATUS_META];
-
-  return (
-    <section className="mx-auto w-full max-w-3xl px-4 py-10">
-      <div className="rounded-xl border border-slate-700 bg-slate-900 p-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-xl font-semibold text-white">{project.title}</h2>
-          {meta ? <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge> : null}
-        </div>
-        <p className="mt-2 text-sm text-slate-300">{project.topic}</p>
-        <p className="mt-4 text-xs text-slate-400">
-          Proyecto activo en el estudio. El editor de guion y escenas se incorpora en la siguiente
-          tarea.
-        </p>
-      </div>
-    </section>
-  );
+  return <ProjectStudioView />;
 }
 
 function AppShell() {
@@ -89,7 +73,7 @@ function AppShell() {
         {view === 'projects' ? (
           <ProjectsView onOpenStudio={handleOpenStudio} />
         ) : (
-          <StudioPlaceholder project={state.activeProject} onBack={() => setView('projects')} />
+          <StudioWorkspace project={state.activeProject} onBack={() => setView('projects')} />
         )}
       </main>
 
