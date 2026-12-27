@@ -169,7 +169,11 @@ export function CreateProjectModal({ onClose, onCreated }: CreateProjectModalPro
               className="mt-1 w-full rounded-md border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-100"
             >
               {styleOptions.length === 0 ? (
-                <option value="editorial">Cargando catálogo…</option>
+                <option value="editorial">
+                {state.connection?.status === 'error'
+                  ? 'Catálogo no disponible'
+                  : 'Cargando catálogo…'}
+              </option>
               ) : (
                 styleOptions.map((option) => (
                   <option key={option.id} value={option.id}>

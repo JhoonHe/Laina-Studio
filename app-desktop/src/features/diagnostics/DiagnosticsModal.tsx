@@ -314,6 +314,11 @@ export function DiagnosticsModal({ open, onClose }: DiagnosticsModalProps) {
   if (!open) return null;
 
   const health = state.health;
+  const connection = state.connection;
+  const connectionStartupError =
+    connection?.status === 'error'
+      ? connection.last_error ?? 'El motor local no pudo iniciarse.'
+      : null;
 
   return (
     <Modal title="Diagnóstico del motor" onClose={onClose} maxWidthClass="max-w-2xl">
@@ -339,9 +344,20 @@ export function DiagnosticsModal({ open, onClose }: DiagnosticsModalProps) {
         ) : null}
 
         {!health ? (
-          <p className="text-sm text-slate-400">
-            {client ? 'Consultando estado del motor…' : 'El motor local no está conectado.'}
-          </p>
+          connectionStartupError ? (
+            <ErrorBanner
+              title="El motor local no pudo iniciarse"
+              message={connectionStartupError}
+            />
+          ) : (
+            <p className="text-sm text-slate-400">
+              {client
+                ? 'Consultando estado del motor…'
+                : connection?.status === 'starting' || connection?.status === 'stopped'
+                  ? 'Iniciando el motor local…'
+                  : 'El motor local no está conectado.'}
+            </p>
+          )
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">

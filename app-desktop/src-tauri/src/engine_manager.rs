@@ -245,6 +245,58 @@ pub fn redact_secret(text: &str, secret: &str) -> String {
     }
 }
 
+const MAX_STDERR_TAIL_CHARS: usize = 4000;
+
+fn append_stderr_tail(buffer: &mut String, line: &str) {
+    if !buffer.is_empty() {
+        buffer.push('\n');
+    }
+    buffer.push_str(line);
+    if buffer.len() > MAX_STDERR_TAIL_CHARS {
+        let mut start = buffer.len() - MAX_STDERR_TAIL_CHARS;
+        while start < buffer.len() && !buffer.is_char_boundary(start) {
+            start += 1;
+        }
+        *buffer = format!("…{}", &buffer[start..]);
+    }
+}
+
+fn stderr_snapshot(buffer: &Arc<Mutex<String>>) -> Option<String> {
+    let content = buffer
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .trim()
+        .to_string();
+    if content.is_empty() {
+        None
+    } else {
+        Some(content)
+    }
+}
+
+fn with_stderr_details(message: String, stderr_tail: &Arc<Mutex<String>>) -> String {
+    match stderr_snapshot(stderr_tail) {
+        Some(details) => format!("{message}. Últimas líneas de stderr del motor:\n{details}"),
+        None => message,
+    }
+}
+
+/// Añade `<cwd>/src` a `PYTHONPATH` si el motor usa layout `src/` para que
+/// `python -m engine.api.server` funcione aunque el venv no tenga el paquete instalado.
+fn python_path_with_src(cwd: &Path) -> Option<String> {
+    let src = cwd.join("src");
+    if !src.join("engine").join("__init__.py").is_file() {
+        return None;
+    }
+    let mut paths = vec![src];
+    if let Some(existing) = std::env::var_os("PYTHONPATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    std::env::join_paths(paths)
+        .ok()
+        .map(|joined| joined.to_string_lossy().to_string())
+}
+
 fn wait_for_listening(
     rx: &Receiver<String>,
     timeout: Duration,
@@ -391,6 +443,7 @@ impl EngineManager {
     }
 
     fn set_error(&self, message: String) -> Result<EngineConnection, String> {
+        eprintln!("[engine:error] {message}");
         let mut state = self
             .state
             .lock()
@@ -461,7 +514,24 @@ impl EngineManager {
             .stderr(Stdio::piped());
         if let Some(cwd) = &launch.cwd {
             command.current_dir(cwd);
+            if let Some(python_path) = python_path_with_src(cwd) {
+                command.env("PYTHONPATH", python_path);
+            }
         }
+        eprintln!(
+            "[engine] iniciando {} {} (cwd={})",
+            launch.program.display(),
+            if launch.args.is_empty() {
+                String::new()
+            } else {
+                launch.args.join(" ")
+            },
+            launch
+                .cwd
+                .as_ref()
+                .map(|cwd| cwd.display().to_string())
+                .unwrap_or_else(|| "<heredado>".to_string())
+        );
         for (key, value) in config_store::engine_env_overrides(&resolved) {
             command.env(key, value);
         }
@@ -506,6 +576,7 @@ impl EngineManager {
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
+        let stderr_tail = Arc::new(Mutex::new(String::new()));
         let (tx, rx) = mpsc::channel::<String>();
         if let Some(stdout) = stdout {
             let token_for_log = token.clone();
@@ -523,12 +594,14 @@ impl EngineManager {
         }
         if let Some(stderr) = stderr {
             let token_for_log = token.clone();
+            let stderr_tail = Arc::clone(&stderr_tail);
             thread::spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    eprintln!(
-                        "[engine:stderr] {}",
-                        redact_secret(&line, &token_for_log)
-                    );
+                    let redacted = redact_secret(&line, &token_for_log);
+                    eprintln!("[engine:stderr] {redacted}");
+                    if let Ok(mut buffer) = stderr_tail.lock() {
+                        append_stderr_tail(&mut buffer, &redacted);
+                    }
                 }
             });
         }
@@ -539,8 +612,10 @@ impl EngineManager {
                 drop(rx);
                 let _ = child.kill();
                 let _ = child.wait();
+                // Pequeña espera para que el hilo lector de stderr capture el traceback final.
+                thread::sleep(Duration::from_millis(50));
                 drop(job);
-                return self.set_error(message);
+                return self.set_error(with_stderr_details(message, &stderr_tail));
             }
         };
         // El hilo lector sigue drenando stdout y ya loguea redactado.
@@ -550,8 +625,9 @@ impl EngineManager {
         if let Err(message) = wait_for_health(&base_url, self.startup_timeout) {
             let _ = child.kill();
             let _ = child.wait();
+            thread::sleep(Duration::from_millis(50));
             drop(job);
-            return self.set_error(message);
+            return self.set_error(with_stderr_details(message, &stderr_tail));
         }
 
         let connection = EngineConnection {

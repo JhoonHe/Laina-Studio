@@ -71,31 +71,27 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let ws: WsClient | null = null;
+  const connectionGenerationRef = useRef(0);
+  const activeConnectionKeyRef = useRef<string | null>(null);
+
+  const openConnection = useCallback((connection: EngineConnection) => {
+    const key = `${connection.base_url}|${connection.token}`;
+    if (activeConnectionKeyRef.current === key) return;
+    activeConnectionKeyRef.current = key;
+    const generation = ++connectionGenerationRef.current;
+    const isStale = () => connectionGenerationRef.current !== generation;
+
+    wsRef.current?.close();
+    wsRef.current = null;
+
+    const apiClient = new StudioApiClient({
+      baseUrl: connection.base_url,
+      token: connection.token,
+    });
+    clientRef.current = apiClient;
+    setClient(apiClient);
 
     void (async () => {
-      const connection: EngineConnection = await getEngineConnection();
-      if (cancelled) return;
-
-      dispatch({ type: 'CONNECTION_SET', connection });
-
-      if (connection.status !== 'ready' || !connection.base_url || !connection.token) {
-        dispatch({
-          type: 'WS_STATUS_SET',
-          status: connection.status === 'error' ? 'closed' : 'connecting',
-        });
-        return;
-      }
-
-      const apiClient = new StudioApiClient({
-        baseUrl: connection.base_url,
-        token: connection.token,
-      });
-      clientRef.current = apiClient;
-      setClient(apiClient);
-
       try {
         const [catalog, projects, jobs, health] = await Promise.all([
           apiClient.getCatalog(),
@@ -103,7 +99,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           apiClient.listJobs(),
           apiClient.getHealth(),
         ]);
-        if (cancelled) return;
+        if (isStale()) return;
         dispatch({ type: 'CATALOG_SET', catalog });
         dispatch({ type: 'PROJECTS_SET', projects: projects.items });
         dispatch({ type: 'JOBS_SET', jobs: jobs.items });
@@ -112,8 +108,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         // No fatal: el WebSocket y los refrescos pueden rehidratar el estado.
       }
 
-      if (cancelled) return;
-      ws = new WsClient({
+      if (isStale()) return;
+      const ws = new WsClient({
         wsUrl: connection.ws_url,
         token: connection.token,
         onEvent: (event) => dispatch({ type: 'EVENT_RECEIVED', event }),
@@ -123,13 +119,91 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       wsRef.current = ws;
       ws.connect();
     })();
+  }, []);
+
+  // El host Rust arranca el motor en segundo plano: consultamos el estado hasta
+  // que el handshake termine (ready) o falle (error). Antes se leía una sola vez
+  // y, si el motor aún estaba en `starting`, la UI quedaba desconectada para siempre.
+  useEffect(() => {
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    const startedAt = Date.now();
+    const startupBudgetMs = 30_000;
+
+    async function pollConnection() {
+      let connection: EngineConnection;
+      try {
+        connection = await getEngineConnection();
+      } catch (err) {
+        if (cancelled) return;
+        connection = {
+          base_url: '',
+          ws_url: '',
+          token: '',
+          port: 0,
+          status: 'error',
+          last_error: err instanceof Error ? err.message : String(err),
+        };
+      }
+      if (cancelled) return;
+
+      dispatch({ type: 'CONNECTION_SET', connection });
+
+      if (connection.status === 'ready' && connection.base_url && connection.token) {
+        openConnection(connection);
+        return;
+      }
+      if (connection.status === 'error') {
+        dispatch({ type: 'WS_STATUS_SET', status: 'closed' });
+        return;
+      }
+      if (Date.now() - startedAt >= startupBudgetMs) {
+        dispatch({
+          type: 'CONNECTION_SET',
+          connection: {
+            ...connection,
+            status: 'error',
+            last_error:
+              connection.last_error ??
+              'Tiempo de espera agotado esperando a que el motor local esté listo.',
+          },
+        });
+        dispatch({ type: 'WS_STATUS_SET', status: 'closed' });
+        return;
+      }
+
+      dispatch({ type: 'WS_STATUS_SET', status: 'connecting' });
+      pollTimer = setTimeout(() => {
+        void pollConnection();
+      }, 250);
+    }
+
+    void pollConnection();
 
     return () => {
       cancelled = true;
-      ws?.close();
+      if (pollTimer) clearTimeout(pollTimer);
+      connectionGenerationRef.current += 1;
+      activeConnectionKeyRef.current = null;
+      wsRef.current?.close();
       wsRef.current = null;
+      clientRef.current = null;
     };
-  }, []);
+  }, [openConnection]);
+
+  // Reinicio desde Diagnóstico: nueva conexión `ready` con otro puerto/token.
+  const readyConnectionKey =
+    state.connection &&
+    state.connection.status === 'ready' &&
+    state.connection.base_url &&
+    state.connection.token
+      ? `${state.connection.base_url}|${state.connection.token}`
+      : null;
+
+  useEffect(() => {
+    if (!readyConnectionKey || !state.connection) return;
+    openConnection(state.connection);
+  }, [readyConnectionKey, state.connection, openConnection]);
 
   useEffect(() => {
     if (state.refreshRequestId === 0) return;
