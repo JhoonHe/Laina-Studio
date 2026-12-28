@@ -1,7 +1,7 @@
 ---
 id: T-026
 titulo: Empaquetado PyInstaller onedir del motor y dispatch --whisper-worker
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-27
 ---

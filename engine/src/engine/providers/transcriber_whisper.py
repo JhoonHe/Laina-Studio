@@ -20,6 +20,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
+import subprocess
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -87,6 +89,33 @@ def resolve_audio_path(audio: SceneAudio, audio_root: Path | None) -> Path:
 def is_oom_error(error: dict[str, Any]) -> bool:
     """Indica si una respuesta de error del worker representa un OOM de GPU."""
     return bool(error.get("oom")) or error.get("code") == "OOM_ERROR"
+
+
+def build_whisper_worker_command(
+    request_path: str | Path, response_path: str | Path
+) -> list[str]:
+    """Construye la invocación del worker según el modo (frozen o desarrollo)."""
+    if getattr(sys, "frozen", False):
+        return [
+            sys.executable,
+            "--whisper-worker",
+            str(request_path),
+            str(response_path),
+        ]
+    return [
+        sys.executable,
+        "-m",
+        "engine.workers.whisper_worker",
+        str(request_path),
+        str(response_path),
+    ]
+
+
+def worker_creation_flags() -> int:
+    """``CREATE_NO_WINDOW`` en Windows para no abrir consola al lanzar el worker."""
+    if os.name != "nt":
+        return 0
+    return int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
 
 
 class FasterWhisperTranscriber:
@@ -214,18 +243,17 @@ class FasterWhisperTranscriber:
                 json.dumps(request, ensure_ascii=False), encoding="utf-8"
             )
 
-            command = [
-                sys.executable,
-                "-m",
-                "engine.workers.whisper_worker",
-                str(request_path),
-                str(response_path),
-            ]
+            command = build_whisper_worker_command(request_path, response_path)
+            creation_flags = worker_creation_flags()
+            spawn_kwargs: dict[str, Any] = {}
+            if creation_flags:
+                spawn_kwargs["creationflags"] = creation_flags
             try:
                 process = await asyncio.create_subprocess_exec(
                     *command,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    **spawn_kwargs,
                 )
             except OSError as exc:
                 raise WhisperWorkerError(
@@ -275,6 +303,8 @@ __all__ = [
     "WhisperOOMError",
     "WhisperTranscribeError",
     "WhisperWorkerError",
+    "build_whisper_worker_command",
     "is_oom_error",
     "resolve_audio_path",
+    "worker_creation_flags",
 ]

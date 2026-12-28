@@ -30,6 +30,7 @@ from engine.api.auth import get_session_token
 from engine.config import Settings, get_settings
 
 LOOPBACK_HOST = "127.0.0.1"
+WHISPER_WORKER_FLAG = "--whisper-worker"
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -80,8 +81,23 @@ def resolve_settings_with_token(
     return settings.model_copy(update={"laina_session_token": SecretStr(generated)})
 
 
+def _dispatch_whisper_worker(args: list[str]) -> int | None:
+    """Delega en el worker de transcripción si se invocó ``--whisper-worker``."""
+    for index, arg in enumerate(args):
+        if arg == WHISPER_WORKER_FLAG:
+            from engine.workers import whisper_worker  # noqa: PLC0415
+
+            return int(whisper_worker.main(args[index + 1 :]))
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    worker_exit_code = _dispatch_whisper_worker(raw_args)
+    if worker_exit_code is not None:
+        return worker_exit_code
+
+    args = build_arg_parser().parse_args(raw_args)
     settings = resolve_settings_with_token(
         get_settings(),
         generate_token=bool(args.generate_token),
@@ -137,6 +153,7 @@ if __name__ == "__main__":
 
 __all__ = [
     "LOOPBACK_HOST",
+    "WHISPER_WORKER_FLAG",
     "build_arg_parser",
     "create_loopback_socket",
     "format_listening_event",

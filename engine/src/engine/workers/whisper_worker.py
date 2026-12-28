@@ -87,22 +87,34 @@ def register_cuda_dll_directories() -> list[str]:
     if os.name != "nt":
         return registered
 
+    def _register_directory(candidate: Path) -> None:
+        if not candidate.is_dir():
+            return
+        candidate_str = str(candidate)
+        if candidate_str in registered:
+            return
+        try:
+            os.add_dll_directory(candidate_str)
+        except (OSError, AttributeError):
+            return
+        registered.append(candidate_str)
+
+    # En modo PyInstaller frozen las DLLs viven bajo ``sys._MEIPASS``.
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            base = Path(str(meipass))
+            _register_directory(base / "nvidia" / "cublas" / "bin")
+            _register_directory(base / "nvidia" / "cudnn" / "bin")
+            _register_directory(base)
+
     for package_name in _CUDA_DLL_PACKAGES:
         spec = importlib.util.find_spec(package_name)
         locations = getattr(spec, "submodule_search_locations", None) or []
         for location in locations:
             pkg_dir = Path(location)
-            for sub in ("bin", "lib"):
-                candidate = pkg_dir / sub
-                if not candidate.is_dir():
-                    continue
-                candidate_str = str(candidate)
-                try:
-                    os.add_dll_directory(candidate_str)
-                except (OSError, AttributeError):
-                    continue
-                if candidate_str not in registered:
-                    registered.append(candidate_str)
+            _register_directory(pkg_dir / "bin")
+            _register_directory(pkg_dir / "lib")
 
     if registered:
         existing = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
