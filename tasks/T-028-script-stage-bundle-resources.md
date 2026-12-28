@@ -1,7 +1,7 @@
 ---
 id: T-028
 titulo: Script scripts/stage-bundle-resources.ps1 para recursos del bundle
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-27
 ---

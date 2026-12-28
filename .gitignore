@@ -26,3 +26,8 @@ Thumbs.db
 # Rust / Tauri build artifacts
 app-desktop/src-tauri/target/
 app-desktop/src-tauri/gen/
+app-desktop/src-tauri/resources/
+
+# PyInstaller (motor)
+engine/build/
+engine/dist/
