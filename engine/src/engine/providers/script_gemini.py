@@ -23,6 +23,7 @@ from engine.config import Settings
 from engine.core.catalog_validator import CatalogValidator
 from engine.core.errors import LainaError
 from engine.core.models.storyboard import Storyboard
+from engine.paths import resources_root
 
 
 class ScriptGenerationError(LainaError):
@@ -32,14 +33,8 @@ class ScriptGenerationError(LainaError):
 
 
 def default_catalog_path() -> Path:
-    """Ruta relativa al checkout del catálogo visual canónico."""
-    return (
-        Path(__file__).resolve().parents[4]
-        / "render"
-        / "src"
-        / "remotion"
-        / "catalog.json"
-    )
+    """Ruta del catálogo visual canónico dentro de la raíz de recursos."""
+    return resources_root() / "render" / "src" / "remotion" / "catalog.json"
 
 
 # Esquema compatible con la salida estructurada de Gemini (subconjunto OpenAPI

@@ -12,21 +12,14 @@ from fastapi import APIRouter, Depends, Request
 from engine.api.auth import require_session_token
 from engine.api.errors import APIError
 from engine.api.schemas import CatalogResponse, SCHEMA_VERSION
+from engine.paths import resources_root
 
 router = APIRouter(tags=["Catalog"])
 
 
 def resolve_catalog_path() -> Path:
-    """Localiza ``render/src/remotion/catalog.json`` relativo al checkout."""
-    here = Path(__file__).resolve()
-    candidates = [
-        *(parent / "render" / "src" / "remotion" / "catalog.json" for parent in here.parents),
-        here.parents[5] / "render" / "src" / "remotion" / "catalog.json",
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return here.parents[5] / "render" / "src" / "remotion" / "catalog.json"
+    """Localiza ``render/src/remotion/catalog.json`` en la raíz de recursos."""
+    return resources_root() / "render" / "src" / "remotion" / "catalog.json"
 
 
 def _section_to_list(value: Any) -> list[dict[str, Any]]:

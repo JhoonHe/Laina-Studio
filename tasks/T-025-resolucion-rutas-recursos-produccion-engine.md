@@ -1,7 +1,7 @@
 ---
 id: T-025
 titulo: Resolución de rutas de recursos y binarios en engine (dev vs producción)
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-27
 ---

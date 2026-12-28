@@ -15,6 +15,7 @@ from typing import Any
 from engine.core.catalog_validator import Catalog, CatalogValidator
 from engine.core.hashing import stable_hash
 from engine.core.models.storyboard import Storyboard
+from engine.paths import resources_root
 
 _MOCK_SCENE_COUNT = 4
 _MOCK_SCENE_DURATION_SEC = 10.0
@@ -22,13 +23,7 @@ _MOCK_TARGET_DURATION_SEC = _MOCK_SCENE_COUNT * _MOCK_SCENE_DURATION_SEC
 
 
 def _default_catalog_path() -> Path:
-    return (
-        Path(__file__).resolve().parents[4]
-        / "render"
-        / "src"
-        / "remotion"
-        / "catalog.json"
-    )
+    return resources_root() / "render" / "src" / "remotion" / "catalog.json"
 
 
 def _truncate(text: str, max_length: int) -> str:

@@ -31,6 +31,11 @@ from typing import Any
 
 from engine.core.errors import LainaError
 from engine.core.models.storyboard import Storyboard
+from engine.paths import (
+    resolve_node_executable,
+    resolve_remotion_browser_executable,
+    resources_root,
+)
 
 DEFAULT_CODEC = "h264"
 DEFAULT_CHROME_MODE = "headless-shell"
@@ -89,8 +94,8 @@ RenderRunner = Callable[[dict[str, Any]], dict[str, Any] | Awaitable[dict[str, A
 
 
 def resolve_render_root() -> Path:
-    """Devuelve la raíz del checkout (donde viven ``render/`` y ``engine/``)."""
-    return Path(__file__).resolve().parents[4]
+    """Devuelve la raíz de recursos (donde viven ``render/`` y ``presets/``)."""
+    return resources_root()
 
 
 def default_cli_path() -> Path:
@@ -180,7 +185,9 @@ class RemotionRenderer:
         timeout_sec: float = DEFAULT_TIMEOUT_SEC,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
-        self._node_executable = node_executable or "node"
+        self._node_executable = (
+            node_executable or resolve_node_executable() or "node"
+        )
         self._cli_path = Path(cli_path) if cli_path is not None else default_cli_path()
         self._entry_point = (
             str(Path(entry_point)) if entry_point is not None else str(default_entry_point())
@@ -284,6 +291,9 @@ class RemotionRenderer:
         }
         if self._audio_base_dir is not None:
             request["audioBaseDir"] = str(self._audio_base_dir)
+        browser_executable = resolve_remotion_browser_executable()
+        if browser_executable is not None:
+            request["browserExecutable"] = str(browser_executable)
         return request
 
     async def _invoke_runner(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -309,6 +319,7 @@ class RemotionRenderer:
             try:
                 process = await asyncio.create_subprocess_exec(
                     *command,
+                    cwd=str(resources_root() / "render"),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )

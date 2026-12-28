@@ -33,6 +33,11 @@ from engine.api.schemas import (
     SCHEMA_VERSION,
 )
 from engine.config import Settings
+from engine.paths import (
+    remotion_browser_candidates,
+    resolve_node_executable,
+    resources_root,
+)
 
 DEFAULT_KOKORO_MODEL_FILE = "kokoro-v1.0.onnx"
 DEFAULT_KOKORO_VOICES_FILE = "voices-v1.0.bin"
@@ -41,12 +46,8 @@ NVIDIA_SMI_TIMEOUT_SEC = 5.0
 
 
 def repo_root() -> Path:
-    """Localiza la raíz del repositorio (donde viven ``render/`` y ``presets/``)."""
-    here = Path(__file__).resolve()
-    for candidate in (here.parents[4], *here.parents):
-        if (candidate / "render" / "src" / "remotion" / "catalog.json").is_file():
-            return candidate
-    return here.parents[4]
+    """Raíz de recursos (donde viven ``render/`` y ``presets/``)."""
+    return resources_root()
 
 
 # -- GPU --------------------------------------------------------------------
@@ -268,13 +269,13 @@ def check_whisper_model(settings: Settings) -> DependencyStatus:
 
 
 def check_node() -> DependencyStatus:
-    """Comprueba que el ejecutable de Node.js esté disponible en el sistema."""
-    node_path = shutil.which("node")
+    """Comprueba que el ejecutable de Node.js esté disponible."""
+    node_path = resolve_node_executable()
     if not node_path:
         return DependencyStatus(
             available=False,
             path=None,
-            detail="Node.js no está instalado o no está en PATH.",
+            detail="Node.js no está disponible (LAINA_NODE_BIN, recursos empaquetados o PATH).",
         )
     version = ""
     try:
@@ -293,19 +294,12 @@ def check_node() -> DependencyStatus:
 
 
 def _remotion_browser_candidates() -> list[Path]:
-    root = repo_root()
-    candidates = [
-        root / "render" / "node_modules" / ".remotion" / "chrome-headless-shell",
-        root / ".remotion" / "chrome-headless-shell",
-        Path.cwd() / ".remotion" / "chrome-headless-shell",
-    ]
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        candidates.append(Path(local_app_data) / "remotion" / "chrome-headless-shell")
-    return candidates
+    return remotion_browser_candidates()
 
 
 def _find_browser_executable(directory: Path) -> Path | None:
+    if directory.is_file():
+        return directory
     if not directory.is_dir():
         return None
     try:
@@ -342,17 +336,18 @@ def check_remotion_browser(
 
 
 def _ffmpeg_candidates() -> list[Path]:
-    root = repo_root()
     candidates: list[Path] = []
-    which = shutil.which("ffmpeg")
-    if which:
-        candidates.append(Path(which))
-    remotion_modules = root / "render" / "node_modules" / "@remotion"
+    remotion_modules = resources_root() / "render" / "node_modules" / "@remotion"
     if remotion_modules.is_dir():
         for pattern in ("compositor-*/ffmpeg.exe", "compositor-*/ffmpeg"):
             for candidate in sorted(remotion_modules.glob(pattern)):
-                if candidate.is_file():
+                if candidate.is_file() and candidate not in candidates:
                     candidates.append(candidate)
+    which = shutil.which("ffmpeg")
+    if which:
+        path = Path(which)
+        if path not in candidates:
+            candidates.append(path)
     return candidates
 
 

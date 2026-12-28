@@ -33,7 +33,8 @@ import {fileURLToPath} from 'node:url';
  *       "hardwareAcceleration": "if-possible",        // "if-possible" | "disable"
  *       "videoBitrate": "8M",                         // opcional
  *       "concurrency": 4,                             // opcional (entero >= 1)
- *       "audioBaseDir": "C:/.../run"                  // opcional (workspace; se infiere de outputPath)
+ *       "audioBaseDir": "C:/.../run",                 // opcional (workspace; se infiere de outputPath)
+ *       "browserExecutable": "C:/.../chrome-headless-shell.exe" // opcional
  *     }
  *
  * Cada línea de stdout es un objeto JSON con `type`:
@@ -75,6 +76,7 @@ interface RenderRequest {
   videoBitrate?: VideoBitrate | null;
   concurrency?: number | null;
   audioBaseDir?: string | null;
+  browserExecutable?: string | null;
 }
 
 interface ResolvedRequest {
@@ -88,6 +90,7 @@ interface ResolvedRequest {
   videoBitrate: VideoBitrate;
   concurrency: number;
   audioBaseDir: string;
+  browserExecutable: string | null;
 }
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -353,6 +356,11 @@ function resolveRequest(request: RenderRequest): ResolvedRequest {
   }
 
   const outputPath = path.resolve(request.outputPath);
+  const browserExecutable =
+    typeof request.browserExecutable === 'string' &&
+    request.browserExecutable.trim().length > 0
+      ? request.browserExecutable
+      : null;
   return {
     storyboard,
     outputPath,
@@ -365,6 +373,7 @@ function resolveRequest(request: RenderRequest): ResolvedRequest {
     videoBitrate: request.videoBitrate ?? DEFAULT_VIDEO_BITRATE,
     concurrency: request.concurrency ?? DEFAULT_CONCURRENCY,
     audioBaseDir: resolveAudioBaseDir(request, outputPath),
+    browserExecutable,
   };
 }
 
@@ -389,12 +398,17 @@ async function render(): Promise<void> {
   }
 
   const inputProps = request.storyboard;
+  const browserOptions =
+    request.browserExecutable !== null
+      ? {browserExecutable: request.browserExecutable}
+      : {};
   let composition;
   try {
     composition = await selectComposition({
       serveUrl,
       id: request.compositionId,
       inputProps,
+      ...browserOptions,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -417,6 +431,7 @@ async function render(): Promise<void> {
       concurrency: request.concurrency,
       overwrite: true,
       muted: true,
+      ...browserOptions,
       onProgress: ({renderedFrames, encodedFrames, progress, stitchStage}) => {
         emit({
           type: 'progress',

@@ -32,6 +32,7 @@ from engine.config import Settings
 from engine.core.errors import LainaError
 from engine.core.hashing import hash_audio
 from engine.core.models.storyboard import Scene, SceneAudio, VoiceConfig
+from engine.paths import resources_root
 
 SAMPLE_RATE = 24_000
 DEFAULT_MODEL_FILE = "kokoro-v1.0.onnx"
@@ -60,8 +61,8 @@ class TTSSynthesisError(TTSError):
 
 
 def default_presets_path() -> Path:
-    """Ruta relativa al checkout de ``presets/voices.json``."""
-    return Path(__file__).resolve().parents[4] / "presets" / "voices.json"
+    """Ruta de ``presets/voices.json`` dentro de la raíz de recursos."""
+    return resources_root() / "presets" / "voices.json"
 
 
 def provider_value(provider: object) -> str:
