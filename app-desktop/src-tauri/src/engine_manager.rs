@@ -1,12 +1,14 @@
 //! Ciclo de vida del motor Python desde el host Rust.
 //!
-//! - Resolución sin rutas fijas: `LAINA_ENGINE_BIN` (hook Fase 4) →
+//! - Resolución sin rutas fijas: `LAINA_ENGINE_BIN` (override explícito) →
+//!   `<resource_dir>/engine/laina-engine.exe` (producción empaquetada) →
 //!   `LAINA_ENGINE_DIR` o descubrimiento relativo de `engine/pyproject.toml` →
 //!   `engine/.venv/Scripts/python.exe -m engine.api.server` →
 //!   `uv run --directory <engine_dir> python -m engine.api.server`.
 //! - Arranque con `CREATE_NO_WINDOW`, `LAINA_ENGINE_PORT=0` (salvo override),
-//!   `LAINA_SESSION_TOKEN` criptográfico (nunca logueado) y asignación inmediata
-//!   al `WindowsJobObject`.
+//!   `LAINA_SESSION_TOKEN` criptográfico (nunca logueado), propagación de
+//!   `LAINA_RESOURCES_DIR` / `LAINA_NODE_BIN` en modo empaquetado (sin pisar
+//!   overrides del entorno padre) y asignación inmediata al `WindowsJobObject`.
 //! - Handshake por stdout `{"event":"engine.listening",...}` + sondeo `GET /health`.
 //! - Apagado ordenado `POST /shutdown` + espera hasta 6 s + `kill()` de respaldo.
 
@@ -27,6 +29,8 @@ pub const ENV_ENGINE_BIN: &str = "LAINA_ENGINE_BIN";
 pub const ENV_ENGINE_DIR: &str = "LAINA_ENGINE_DIR";
 pub const ENV_SESSION_TOKEN: &str = "LAINA_SESSION_TOKEN";
 pub const ENV_ENGINE_PORT: &str = "LAINA_ENGINE_PORT";
+pub const ENV_RESOURCES_DIR: &str = "LAINA_RESOURCES_DIR";
+pub const ENV_NODE_BIN: &str = "LAINA_NODE_BIN";
 
 pub const LOOPBACK_HOST: &str = "127.0.0.1";
 pub const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -93,6 +97,69 @@ where
     })
 }
 
+/// Elimina el prefijo extendido de Windows (`\\?\`) que puede devolver
+/// `resource_dir()`/`canonicalize()`. Convierte `\\?\UNC\server\share` en
+/// `\\server\share`. Si no hay prefijo, devuelve la ruta intacta.
+pub fn normalize_resource_dir(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let normalized = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else if let Some(rest) = raw.strip_prefix("//?/UNC/") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix("//?/") {
+        rest.to_string()
+    } else {
+        return path.to_path_buf();
+    };
+    PathBuf::from(normalized)
+}
+
+/// Directorio `<resource_dir>/engine` si contiene el binario empaquetado
+/// `laina-engine.exe`; `None` en modo desarrollo.
+fn packaged_engine_dir(resource_dir: &Path) -> Option<PathBuf> {
+    let engine_dir = resource_dir.join("engine");
+    if engine_dir.join("laina-engine.exe").is_file() {
+        Some(engine_dir)
+    } else {
+        None
+    }
+}
+
+/// Variables que el host inyecta al motor empaquetado:
+/// `LAINA_RESOURCES_DIR=<resource_dir>` y, si existe, `LAINA_NODE_BIN` apuntando
+/// a `<resource_dir>/node/node.exe`. Nunca sobrescribe variables ya definidas en
+/// el entorno padre ni toca `LAINA_DATA_DIR` / `LAINA_MODELS_DIR`.
+pub fn packaged_env_overrides<F>(env: &F, resource_dir: Option<&Path>) -> Vec<(String, String)>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let Some(resource_dir) = resource_dir else {
+        return Vec::new();
+    };
+    let normalized = normalize_resource_dir(resource_dir);
+    if packaged_engine_dir(&normalized).is_none() {
+        return Vec::new();
+    }
+
+    let mut vars = Vec::new();
+    if non_empty_env(env, ENV_RESOURCES_DIR).is_none() {
+        vars.push((
+            ENV_RESOURCES_DIR.to_string(),
+            normalized.to_string_lossy().to_string(),
+        ));
+    }
+    let node_bin = normalized.join("node").join("node.exe");
+    if non_empty_env(env, ENV_NODE_BIN).is_none() && node_bin.is_file() {
+        vars.push((
+            ENV_NODE_BIN.to_string(),
+            node_bin.to_string_lossy().to_string(),
+        ));
+    }
+    vars
+}
+
 /// Descubre `engine/` subiendo desde `current_dir` y `current_exe` buscando
 /// `engine/pyproject.toml`. No usa rutas absolutas fijas.
 pub fn discover_engine_dir<F>(
@@ -132,16 +199,19 @@ where
     None
 }
 
-/// Resuelve el ejecutable/argumentos del motor con la precedencia documentada.
+/// Resuelve el ejecutable/argumentos del motor con la precedencia documentada:
+/// `LAINA_ENGINE_BIN` → `<resource_dir>/engine/laina-engine.exe` →
+/// `LAINA_ENGINE_DIR`/descubrimiento del repo → `.venv` → `uv run`.
 pub fn resolve_launch<F>(
     env: &F,
     current_dir: Option<&Path>,
     current_exe: Option<&Path>,
+    resource_dir: Option<&Path>,
 ) -> Result<EngineLaunch, String>
 where
     F: Fn(&str) -> Option<String>,
 {
-    // 1) Hook Fase 4: binario/sidecar empaquetado.
+    // 1) Override explícito de binario.
     if let Some(bin) = non_empty_env(env, ENV_ENGINE_BIN) {
         let program = PathBuf::from(bin);
         if !program.exists() {
@@ -158,7 +228,19 @@ where
         });
     }
 
-    // 2) LAINA_ENGINE_DIR explícito o descubrimiento relativo del repo.
+    // 2) Modo producción empaquetado: `<resource_dir>/engine/laina-engine.exe`.
+    if let Some(resource_dir) = resource_dir {
+        let normalized = normalize_resource_dir(resource_dir);
+        if let Some(engine_dir) = packaged_engine_dir(&normalized) {
+            return Ok(EngineLaunch {
+                program: engine_dir.join("laina-engine.exe"),
+                args: Vec::new(),
+                cwd: Some(engine_dir),
+            });
+        }
+    }
+
+    // 3) LAINA_ENGINE_DIR explícito o descubrimiento relativo del repo.
     let engine_dir = if let Some(dir) = non_empty_env(env, ENV_ENGINE_DIR) {
         let candidate = PathBuf::from(dir);
         if !candidate.is_dir() {
@@ -176,7 +258,7 @@ where
         })?
     };
 
-    // 3) Intérprete del entorno virtual del proyecto si existe.
+    // 4) Intérprete del entorno virtual del proyecto si existe.
     let venv_python = [
         engine_dir.join(".venv").join("Scripts").join("python.exe"),
         engine_dir.join(".venv").join("bin").join("python"),
@@ -191,7 +273,7 @@ where
         });
     }
 
-    // 4) Fallback con uv.
+    // 5) Fallback con uv.
     let engine_dir_arg = engine_dir.to_string_lossy().to_string();
     Ok(EngineLaunch {
         program: PathBuf::from("uv"),
@@ -404,6 +486,7 @@ impl EngineRuntime {
 pub struct EngineManager {
     lifecycle: Mutex<()>,
     state: Mutex<EngineRuntime>,
+    resource_dir: Mutex<Option<PathBuf>>,
     startup_timeout: Duration,
     shutdown_timeout: Duration,
 }
@@ -423,9 +506,27 @@ impl EngineManager {
         Self {
             lifecycle: Mutex::new(()),
             state: Mutex::new(EngineRuntime::new()),
+            resource_dir: Mutex::new(None),
             startup_timeout,
             shutdown_timeout,
         }
+    }
+
+    /// Registra el directorio de recursos de producción (`resource_dir()` de Tauri).
+    /// Normaliza el prefijo extendido de Windows (`\\?\`) antes de almacenarlo.
+    pub fn set_resource_dir(&self, resource_dir: PathBuf) {
+        let normalized = normalize_resource_dir(&resource_dir);
+        *self
+            .resource_dir
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(normalized);
+    }
+
+    fn resource_dir_snapshot(&self) -> Option<PathBuf> {
+        self.resource_dir
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub fn connection(&self) -> EngineConnection {
@@ -493,10 +594,12 @@ impl EngineManager {
         };
         let current_dir = std::env::current_dir().ok();
         let current_exe = std::env::current_exe().ok();
+        let resource_dir = self.resource_dir_snapshot();
         let launch = match resolve_launch(
             &config_store::env_lookup,
             current_dir.as_deref(),
             current_exe.as_deref(),
+            resource_dir.as_deref(),
         ) {
             Ok(launch) => launch,
             Err(err) => return self.set_error(err),
@@ -533,6 +636,11 @@ impl EngineManager {
                 .unwrap_or_else(|| "<heredado>".to_string())
         );
         for (key, value) in config_store::engine_env_overrides(&resolved) {
+            command.env(key, value);
+        }
+        for (key, value) in
+            packaged_env_overrides(&config_store::env_lookup, resource_dir.as_deref())
+        {
             command.env(key, value);
         }
         command.env(ENV_SESSION_TOKEN, &token);
@@ -788,6 +896,7 @@ mod tests {
             &map_env(&[(ENV_ENGINE_BIN, bin_str.as_str())]),
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(launch.program, bin);
@@ -806,7 +915,7 @@ mod tests {
         let nested = root.join("app-desktop").join("src-tauri");
         std::fs::create_dir_all(&nested).unwrap();
 
-        let launch = resolve_launch(&map_env(&[]), Some(&nested), None).unwrap();
+        let launch = resolve_launch(&map_env(&[]), Some(&nested), None, None).unwrap();
         assert_eq!(launch.program, venv_python);
         assert_eq!(
             launch.args,
@@ -816,7 +925,7 @@ mod tests {
 
         // Sin .venv cae al fallback `uv run --directory <engine_dir>`.
         std::fs::remove_dir_all(engine_dir.join(".venv")).unwrap();
-        let launch = resolve_launch(&map_env(&[]), Some(&nested), None).unwrap();
+        let launch = resolve_launch(&map_env(&[]), Some(&nested), None, None).unwrap();
         assert_eq!(launch.program, PathBuf::from("uv"));
         assert_eq!(launch.args[0], "run");
         assert_eq!(launch.args[1], "--directory");
@@ -838,6 +947,7 @@ mod tests {
             &map_env(&[(ENV_ENGINE_DIR, dir_str.as_str())]),
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(launch.program, PathBuf::from("uv"));
@@ -848,7 +958,169 @@ mod tests {
 
     #[test]
     fn resolve_launch_errors_when_engine_not_found() {
-        let err = resolve_launch(&map_env(&[]), None, None).unwrap_err();
+        let err = resolve_launch(&map_env(&[]), None, None, None).unwrap_err();
         assert!(err.contains(ENV_ENGINE_DIR) || err.contains(ENV_ENGINE_BIN));
+    }
+
+    fn create_packaged_resource_dir(name: &str, with_node: bool) -> PathBuf {
+        let resource = temp_dir(name);
+        let engine_dir = resource.join("engine");
+        std::fs::create_dir_all(&engine_dir).unwrap();
+        std::fs::write(engine_dir.join("laina-engine.exe"), b"fake").unwrap();
+        if with_node {
+            let node_dir = resource.join("node");
+            std::fs::create_dir_all(&node_dir).unwrap();
+            std::fs::write(node_dir.join("node.exe"), b"fake").unwrap();
+        }
+        resource
+    }
+
+    fn env_value(pairs: &[(String, String)], key: &str) -> Option<String> {
+        pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn normalize_resource_dir_strips_windows_extended_prefix() {
+        assert_eq!(
+            normalize_resource_dir(Path::new(r"\\?\C:\Program Files\Laina Studio")),
+            PathBuf::from(r"C:\Program Files\Laina Studio")
+        );
+        assert_eq!(
+            normalize_resource_dir(Path::new(r"\\?\UNC\server\share\Laina")),
+            PathBuf::from(r"\\server\share\Laina")
+        );
+        assert_eq!(
+            normalize_resource_dir(Path::new(r"C:\Program Files\Laina Studio")),
+            PathBuf::from(r"C:\Program Files\Laina Studio")
+        );
+    }
+
+    #[test]
+    fn set_resource_dir_normalizes_extended_prefix() {
+        let manager = EngineManager::new();
+        manager.set_resource_dir(PathBuf::from(r"\\?\C:\Laina\resources"));
+        let stored = manager
+            .resource_dir
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(stored, Some(PathBuf::from(r"C:\Laina\resources")));
+    }
+
+    #[test]
+    fn resolve_launch_prefers_resource_dir_packaged_engine() {
+        let resource = create_packaged_resource_dir("packaged", false);
+        let expected_engine_dir = resource.join("engine");
+        let launch = resolve_launch(
+            &map_env(&[(ENV_ENGINE_DIR, r"C:\no-existe")]),
+            None,
+            None,
+            Some(&resource),
+        )
+        .unwrap();
+        assert_eq!(launch.program, expected_engine_dir.join("laina-engine.exe"));
+        assert!(launch.args.is_empty());
+        assert_eq!(launch.cwd.as_deref(), Some(expected_engine_dir.as_path()));
+
+        // LAINA_ENGINE_BIN mantiene la máxima precedencia sobre resource_dir.
+        let override_dir = temp_dir("packaged-override-bin");
+        let override_bin = override_dir.join("laina-engine-custom.exe");
+        std::fs::write(&override_bin, b"fake").unwrap();
+        let bin_str = override_bin.to_string_lossy().to_string();
+        let launch = resolve_launch(
+            &map_env(&[(ENV_ENGINE_BIN, bin_str.as_str())]),
+            None,
+            None,
+            Some(&resource),
+        )
+        .unwrap();
+        assert_eq!(launch.program, override_bin);
+        assert_eq!(launch.cwd.as_deref(), Some(override_dir.as_path()));
+
+        let _ = std::fs::remove_dir_all(&resource);
+        let _ = std::fs::remove_dir_all(&override_dir);
+    }
+
+    #[test]
+    fn resolve_launch_falls_back_to_dev_when_resource_dir_lacks_packaged_engine() {
+        let resource = temp_dir("packaged-missing-engine");
+        let node_dir = resource.join("node");
+        std::fs::create_dir_all(&node_dir).unwrap();
+        std::fs::write(node_dir.join("node.exe"), b"fake").unwrap();
+
+        let root = temp_dir("packaged-fallback-dev");
+        let engine_dir = root.join("engine");
+        std::fs::create_dir_all(engine_dir.join(".venv").join("Scripts")).unwrap();
+        std::fs::write(engine_dir.join("pyproject.toml"), "[project]\nname='x'\n").unwrap();
+        let venv_python = engine_dir.join(".venv").join("Scripts").join("python.exe");
+        std::fs::write(&venv_python, b"fake").unwrap();
+        let nested = root.join("app-desktop").join("src-tauri");
+        std::fs::create_dir_all(&nested).unwrap();
+
+        let launch = resolve_launch(&map_env(&[]), Some(&nested), None, Some(&resource)).unwrap();
+        assert_eq!(launch.program, venv_python);
+        assert_eq!(
+            launch.args,
+            vec!["-m".to_string(), "engine.api.server".to_string()]
+        );
+        assert_eq!(launch.cwd.as_deref(), Some(engine_dir.as_path()));
+
+        let _ = std::fs::remove_dir_all(&resource);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn packaged_env_overrides_inject_resources_and_node_without_overwriting_parent_env() {
+        let resource = create_packaged_resource_dir("env-packaged", true);
+        let overrides = packaged_env_overrides(&map_env(&[]), Some(&resource));
+        assert_eq!(
+            env_value(&overrides, ENV_RESOURCES_DIR),
+            Some(resource.to_string_lossy().to_string())
+        );
+        assert_eq!(
+            env_value(&overrides, ENV_NODE_BIN),
+            Some(
+                resource
+                    .join("node")
+                    .join("node.exe")
+                    .to_string_lossy()
+                    .to_string()
+            )
+        );
+        assert_eq!(overrides.len(), 2);
+        assert!(env_value(&overrides, config_store::ENV_DATA_DIR).is_none());
+        assert!(env_value(&overrides, config_store::ENV_MODELS_DIR).is_none());
+
+        // Los overrides ya fijados en el entorno padre no se pisan.
+        let parent_env = map_env(&[
+            (ENV_RESOURCES_DIR, r"D:\recursos"),
+            (ENV_NODE_BIN, r"D:\node\node.exe"),
+        ]);
+        assert!(packaged_env_overrides(&parent_env, Some(&resource)).is_empty());
+
+        // Sin node.exe solo se inyecta LAINA_RESOURCES_DIR.
+        std::fs::remove_file(resource.join("node").join("node.exe")).unwrap();
+        let overrides = packaged_env_overrides(&map_env(&[]), Some(&resource));
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(
+            env_value(&overrides, ENV_RESOURCES_DIR),
+            Some(resource.to_string_lossy().to_string())
+        );
+        assert!(env_value(&overrides, ENV_NODE_BIN).is_none());
+
+        let _ = std::fs::remove_dir_all(&resource);
+    }
+
+    #[test]
+    fn packaged_env_overrides_only_apply_in_packaged_mode() {
+        let resource = temp_dir("env-dev");
+        let node_dir = resource.join("node");
+        std::fs::create_dir_all(&node_dir).unwrap();
+        std::fs::write(node_dir.join("node.exe"), b"fake").unwrap();
+
+        assert!(packaged_env_overrides(&map_env(&[]), Some(&resource)).is_empty());
+        assert!(packaged_env_overrides(&map_env(&[]), None).is_empty());
+
+        let _ = std::fs::remove_dir_all(&resource);
     }
 }

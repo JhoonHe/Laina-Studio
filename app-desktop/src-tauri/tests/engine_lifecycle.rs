@@ -272,8 +272,13 @@ fn abrupt_job_object_close_leaves_zero_orphan_engine_processes() {
     env.set("LAINA_MODELS_DIR", root.join("models"));
     env.set("HF_HOME", root.join("hf-cache"));
 
-    let launch = resolve_launch(&|key| std::env::var(key).ok(), Some(&engine_dir), None)
-        .expect("resolver lanzamiento del motor");
+    let launch = resolve_launch(
+        &|key| std::env::var(key).ok(),
+        Some(&engine_dir),
+        None,
+        None,
+    )
+    .expect("resolver lanzamiento del motor");
     let token = generate_session_token().expect("token de sesión");
 
     // Igual que el host Rust: crear Job Object y asignar el hijo justo tras spawn.

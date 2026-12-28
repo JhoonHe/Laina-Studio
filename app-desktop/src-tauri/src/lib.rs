@@ -27,7 +27,16 @@ pub fn run() {
             commands::get_desktop_config,
             commands::save_desktop_config,
         ])
-        .setup(move |_app| {
+        .setup(move |app| {
+            match app.path().resource_dir() {
+                Ok(resource_dir) => {
+                    let resource_dir = engine_manager::normalize_resource_dir(&resource_dir);
+                    engine_for_setup.set_resource_dir(resource_dir);
+                }
+                Err(err) => {
+                    eprintln!("[engine] no se pudo resolver resource_dir(): {err}");
+                }
+            }
             engine_for_setup.start_in_background();
             Ok(())
         })
