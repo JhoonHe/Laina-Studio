@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/engine": "engine",
+      "resources/render": "render",
+      "resources/presets": "presets",
+      "resources/node": "node"
+    }
+  }
+}
