@@ -1,7 +1,7 @@
 ---
 id: T-027
 titulo: Resolución de rutas de producción en engine_manager.rs y lib.rs
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-27
 ---

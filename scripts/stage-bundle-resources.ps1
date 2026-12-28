@@ -53,6 +53,39 @@ if (Test-Path -LiteralPath $resourcesDir) {
 }
 New-Item -ItemType Directory -Force -Path $resourcesDir, $engineDest, $renderDest, $presetsDest, $nodeDest | Out-Null
 
+# 1b. Plantilla NSIS con compresión zlib por archivo (no sólida).
+# El bundle supera 2 GB (DLLs CUDA/cuDNN de Whisper) y makensis es un proceso
+# x86 sin LAA: con SetCompressor /SOLID intenta mapear todo el bloque sin
+# comprimir en memoria y falla por el límite de 2 GB de NSIS. Se parte de la
+# plantilla oficial de la versión fijada de Tauri CLI, se sustituye /SOLID por
+# compresión zlib por archivo y se guarda en gen/ (ignorado por git).
+$nsisTemplateUrl = 'https://raw.githubusercontent.com/tauri-apps/tauri/tauri-cli-v2.13.1/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi'
+$nsisTemplateRawSha256 = 'E313B8AF98F5359F0008AEFF78138E3B29E905537D79A30F4C709EACCECF4C10'
+$nsisGenDir = Join-Path $tauriDir 'gen'
+$nsisTemplateRawPath = Join-Path $nsisGenDir 'nsis-template.raw.nsi'
+$nsisTemplatePath = Join-Path $nsisGenDir 'nsis-template.nsi'
+New-Item -ItemType Directory -Force -Path $nsisGenDir | Out-Null
+$needDownload = $true
+if (Test-Path -LiteralPath $nsisTemplateRawPath -PathType Leaf) {
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nsisTemplateRawPath).Hash -eq $nsisTemplateRawSha256) {
+        $needDownload = $false
+    }
+}
+if ($needDownload) {
+    Invoke-WebRequest -UseBasicParsing -Uri $nsisTemplateUrl -OutFile $nsisTemplateRawPath
+}
+$downloadedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $nsisTemplateRawPath).Hash
+if ($downloadedHash -ne $nsisTemplateRawSha256) {
+    throw "La plantilla NSIS de Tauri no coincide con el SHA-256 esperado ($downloadedHash)."
+}
+$templateContent = Get-Content -LiteralPath $nsisTemplateRawPath -Raw -Encoding UTF8
+$solidDeclaration = 'SetCompressor /SOLID "{{compression}}"'
+if (-not $templateContent.Contains($solidDeclaration)) {
+    throw 'La plantilla NSIS de Tauri no contiene SetCompressor /SOLID "{{compression}}".'
+}
+$templateContent = $templateContent.Replace($solidDeclaration, 'SetCompressor zlib')
+[System.IO.File]::WriteAllText($nsisTemplatePath, $templateContent, (New-Object System.Text.UTF8Encoding($false)))
+
 # 2. resources/engine/: build PyInstaller onedir del motor.
 $specFile = Join-Path $engineDir 'laina-engine.spec'
 Assert-Exists -Path $specFile -Label 'spec de PyInstaller'

@@ -1,5 +1,10 @@
 {
   "bundle": {
+    "windows": {
+      "nsis": {
+        "template": "gen/nsis-template.nsi"
+      }
+    },
     "resources": {
       "resources/engine": "engine",
       "resources/render": "render",

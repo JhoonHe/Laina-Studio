@@ -1,7 +1,7 @@
 ---
 id: T-029
 titulo: Configuración de bundle NSIS y tauri.bundle.conf.json
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-27
 ---
