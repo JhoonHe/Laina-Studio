@@ -1,7 +1,7 @@
 ---
 id: T-030
 titulo: Compilación de prueba del instalador Windows .exe (NSIS)
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-27
 ---

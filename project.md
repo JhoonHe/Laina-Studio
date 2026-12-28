@@ -19,6 +19,7 @@ Aplicación de escritorio para **Windows (`.exe`)** que convierte un tema en un 
 - Guía operativa para agentes: [`AGENTS.md`](./AGENTS.md)
 - Arquitectura y auditoría técnica: [`docs/architecture.md`](./docs/architecture.md)
 - Informe de cierre de Fase 3: [`docs/phase-3-report.md`](./docs/phase-3-report.md)
+- Informe de Fase 4 (en revisión): [`docs/phase-4-report.md`](./docs/phase-4-report.md)
 - Contratos (única fuente de verdad): [`contracts/`](./contracts/)
   - `storyboard.schema.json`
   - `job.schema.json`
@@ -34,7 +35,7 @@ Aplicación de escritorio para **Windows (`.exe`)** que convierte un tema en un 
 | 1. Motor sin interfaz | Un comando genera un MP4 | 30 s de video completo, sin OOM, 3 veces seguidas | `T-003` – `T-009` |
 | 2. API y cola | FastAPI, SQLite (WAL), progreso WebSocket | Un trabajo se retoma tras reiniciar | `T-010` – `T-016` |
 | 3. Interfaz | Editor de guion y escenas, vista previa, render | El flujo completo funciona desde la app | `T-017` – `T-024` (cerrada; ver [`docs/phase-3-report.md`](./docs/phase-3-report.md)) |
-| 4. Empaquetado | Instalador `.exe` | Funciona en un Windows limpio con sus dependencias, sin procesos huérfanos; tamaño medido | Por definir al iniciar Fase 4 |
+| 4. Empaquetado | Instalador `.exe` | Funciona en un Windows limpio con sus dependencias, sin procesos huérfanos; tamaño medido | `T-025` – `T-031` (en revisión; E2E bloqueado por latencia de Gemini; ver [`docs/phase-4-report.md`](./docs/phase-4-report.md)) |
 | 5. Extensiones | n8n, publicación, más proveedores | Se define aparte | Fuera del alcance inicial |
 
-> **Nota:** `tasks/` contiene las tareas atómicas de las **Fases 0–3** (`T-001` a `T-024`). Las tareas de la Fase 4 se definirán al iniciar esa fase.
+> **Nota:** `tasks/` contiene las tareas atómicas de las **Fases 0–4** (`T-001` a `T-031`). Las tareas de la Fase 5 se definirán al iniciar esa fase.
