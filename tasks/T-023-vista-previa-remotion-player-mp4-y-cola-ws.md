@@ -1,7 +1,7 @@
 ---
 id: T-023
 titulo: Vista previa Remotion Player, MP4 final y panel de cola WS
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-26
 ---
