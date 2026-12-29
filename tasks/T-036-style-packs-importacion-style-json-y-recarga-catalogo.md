@@ -1,7 +1,7 @@
 ---
 id: T-036
 titulo: "Style Packs: importación por style.json y botón Validar / Recargar catálogo"
-estado: pendiente
+estado: en_revision
 prioridad: media
 creada: 2026-12-28
 ---

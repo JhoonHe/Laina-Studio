@@ -135,6 +135,42 @@ render/src/remotion/
 - **Determinismo por fotograma:** toda animación se calcula exclusivamente con `useCurrentFrame()`. **Prohibido** usar animaciones o transiciones CSS para evitar parpadeos y divergencias entre vista previa y render final.
 - **Recursos 100 % locales:** fuentes y texturas empaquetadas localmente; cero peticiones de red durante el render.
 
+### Style Packs importables (`style.json`) y recarga en caliente
+
+- **Formato `style.json` (contrato en `contracts/openapi.yaml`, `StylePackDocument`):**
+  ```json
+  {
+    "schema_version": "1.0.0",
+    "id": "mi_estilo",
+    "label": "Mi estilo",
+    "description": "Descripción breve del Style Pack.",
+    "colors": {
+      "background": "#F3EBDD",
+      "surface": "#FFFBF4",
+      "ink": "#2B2420",
+      "primary": "#E85D4A",
+      "accent": "#1E6E6A",
+      "highlight": "#F2B84B",
+      "muted": "#8E7F72"
+    },
+    "typography": {
+      "headingFamily": "\"Fraunces\", Georgia, serif",
+      "bodyFamily": "\"DM Sans\", \"Segoe UI\", sans-serif"
+    },
+    "assets": {
+      "templates": ["vertical-explainer"],
+      "characters": ["lumi"],
+      "props": ["lightbulb", "megaphone"],
+      "cards": ["headline-card"],
+      "variants": {"lumi": ["classic", "hoodie"]}
+    }
+  }
+  ```
+  `schema_version`, `id`, `label`, `description` y `colors` (con exactamente los 7 tokens obligatorios `background`, `surface`, `ink`, `primary`, `accent`, `highlight`, `muted`) son obligatorios; `typography` y `assets` son opcionales. `id` debe ser un identificador seguro (`^[a-z][a-z0-9_-]{0,63}$`), no puede coincidir con un pack integrado y se valida dinámicamente contra el catálogo activo (`StylePackId` en `storyboard.schema.json` es un string con patrón). Se prohíben `url()`, URLs, `@import`, `data:`, path traversal (`..`, rutas absolutas o unidades) y cualquier recurso externo; las fuentes son pilas locales y los colores aceptan hex, `rgb/rgba`/`hsl/hsla` o nombre de color.
+- **Almacenamiento y validación:** los paquetes de usuario viven en `<LAINA_DATA_DIR>/style-packs/<id>/style.json` (regla 2: nada de rutas fijas en código). `engine/src/engine/core/catalog_validator.py` fusiona el catálogo base (`render/src/remotion/catalog.json`) con los paquetes locales válidos y expone `validate_style_pack_document` / `build_combined_catalog`; un paquete inválido nunca tumba el motor y se reporta con `{path, message}`.
+- **API local:** `GET /catalog` devuelve el catálogo combinado; `POST /catalog/reload` relee y valida base + packs en caliente devolviendo `CatalogReloadResponse` (`ok`, `catalog`, `errors`, `warnings`, `loadedStylePacks`); `POST /catalog/style-packs:import` acepta `application/json`, `multipart/form-data` (campo `file`) o un `.zip` con un único `style.json`, lo valida (incluida la ausencia de path traversal/entradas peligrosas en el ZIP) y lo persiste atómicamente; si es inválido responde `422 CATALOG_VALIDATION_ERROR` con detalle legible.
+- **Remotion y UI:** `render/src/remotion/templates/style-registry.ts` mantiene `editorial`/`neobrutalism` y registra dinámicamente packs importados (`registerStylePack`, `registerStylePacksFromCatalog`) con fallback seguro a `editorial` si faltan tokens o el id es desconocido; las plantillas siguen consumiendo exclusivamente `var(--color-<token>)`, sin hex fijos. En `app-desktop`, el área de diagnóstico/configuración (`StylePackCatalogPanel` dentro de `DiagnosticsModal`) ofrece **Validar / Recargar catálogo** e importación de `style.json`/`.zip`; al responder, la UI hace `CATALOG_SET` sobre `state.catalog` sin reiniciar el motor y muestra errores/advertencias legibles.
+
 ## 6. Pipeline por fases, gestión de VRAM y caché incremental
 
 En una RTX 3060 Ti (8 GB VRAM) nunca coexisten dos cargas pesadas de GPU:

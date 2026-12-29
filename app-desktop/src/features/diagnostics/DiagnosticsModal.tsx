@@ -6,6 +6,7 @@ import { ErrorBanner } from '../../components/ErrorBanner';
 import { Modal } from '../../components/Modal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { useStudio } from '../../state/StudioContext';
+import { StylePackCatalogPanel } from './StylePackCatalogPanel';
 import geminiPresets from '../../../../presets/gemini.json';
 
 export type DiagnosticsTab = 'diagnostics' | 'config';
@@ -644,6 +645,7 @@ export function DiagnosticsModal({ open, onClose, initialTab = 'diagnostics' }: 
             }
           />
         )}
+        <StylePackCatalogPanel />
       </div>
     </Modal>
   );

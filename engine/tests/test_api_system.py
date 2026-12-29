@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import queue
@@ -9,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -30,12 +32,14 @@ from engine.api.health import (
     probe_gpu,
 )
 from engine.api.schemas import (
+    CatalogReloadResponse,
     CatalogResponse,
     DependencyStatus,
     ErrorResponse,
     GpuStatus,
     HealthResponse,
     ShutdownResponse,
+    StylePackImportResponse,
 )
 from engine.api.server import (
     create_loopback_socket,
@@ -681,3 +685,171 @@ def test_server_process_fails_without_session_token(tmp_path: Path) -> None:
     assert completed.returncode != 0
     assert "LAINA_SESSION_TOKEN" in completed.stderr
     assert "engine.listening" not in completed.stdout
+
+
+# -- Catálogo dinámico: reload e importación de Style Packs ---------------
+
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def style_pack_document(**overrides: Any) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "schema_version": "1.0.0",
+        "id": "mi_estilo",
+        "label": "Mi estilo",
+        "description": "Style Pack local de prueba.",
+        "colors": {
+            "background": "#F3EBDD",
+            "surface": "#FFFBF4",
+            "ink": "#2B2420",
+            "primary": "#E85D4A",
+            "accent": "#1E6E6A",
+            "highlight": "#F2B84B",
+            "muted": "#8E7F72",
+        },
+        "typography": {
+            "headingFamily": '"Fraunces", Georgia, serif',
+        },
+        "assets": {
+            "templates": ["vertical-explainer"],
+            "characters": ["lumi"],
+        },
+    }
+    document.update(overrides)
+    return document
+
+
+def make_zip(entries: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def test_catalog_reload_requires_token_and_reports_invalid_packs(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    packs_dir = Path(app.state.settings.laina_data_dir) / "style-packs"
+    invalid_dir = packs_dir / "roto"
+    invalid_dir.mkdir(parents=True)
+    invalid = style_pack_document(id="roto")
+    del invalid["colors"]["muted"]
+    (invalid_dir / "style.json").write_text(json.dumps(invalid), encoding="utf-8")
+
+    with TestClient(app) as client:
+        denied = client.post("/catalog/reload")
+        assert denied.status_code == 401
+        assert ErrorResponse.model_validate(denied.json()).code == UNAUTHORIZED_CODE
+
+        response = client.post("/catalog/reload", headers=AUTH)
+        assert response.status_code == 200, response.text
+        report = CatalogReloadResponse.model_validate(response.json())
+        assert report.schema_version == "1.0.0"
+        assert report.ok is False
+        assert report.errors
+        assert any("roto/style.json" in issue.path for issue in report.errors)
+        assert any("muted" in issue.message for issue in report.errors)
+        assert report.loadedStylePacks == []
+        style_ids = {item["id"] for item in report.catalog.stylePacks}
+        assert {"editorial", "neobrutalism"} <= style_ids
+        assert "roto" not in style_ids
+
+        # El error de un paquete local no impide que el catálogo base siga vivo.
+        catalog = client.get("/catalog", headers=AUTH)
+        assert catalog.status_code == 200
+
+
+def test_import_style_pack_json_and_zip_update_catalog_in_place(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    packs_dir = Path(app.state.settings.laina_data_dir) / "style-packs"
+
+    with TestClient(app) as client:
+        denied = client.post("/catalog/style-packs:import", json=style_pack_document())
+        assert denied.status_code == 401
+
+        response = client.post(
+            "/catalog/style-packs:import",
+            json=style_pack_document(),
+            headers=AUTH,
+        )
+        assert response.status_code == 200, response.text
+        imported = StylePackImportResponse.model_validate(response.json())
+        assert imported.imported is True
+        assert imported.stylePack.id == "mi_estilo"
+        assert imported.stylePack.colors.primary == "#E85D4A"
+        style_entry = next(
+            item for item in imported.catalog.stylePacks if item["id"] == "mi_estilo"
+        )
+        assert style_entry["colors"]["primary"] == "#E85D4A"
+        persisted = packs_dir / "mi_estilo" / "style.json"
+        assert persisted.is_file()
+        assert json.loads(persisted.read_text(encoding="utf-8"))["id"] == "mi_estilo"
+
+        catalog = client.get("/catalog", headers=AUTH)
+        assert catalog.status_code == 200
+        assert "mi_estilo" in {item["id"] for item in catalog.json()["stylePacks"]}
+
+        reloaded = client.post("/catalog/reload", headers=AUTH)
+        assert reloaded.status_code == 200, reloaded.text
+        report = CatalogReloadResponse.model_validate(reloaded.json())
+        assert report.ok is True
+        assert report.loadedStylePacks == ["mi_estilo"]
+        assert any(item["id"] == "mi_estilo" for item in report.catalog.stylePacks)
+
+        # Importación multipart de un .zip con un style.json dentro de una carpeta.
+        zip_doc = style_pack_document(id="pack_zip", label="Pack ZIP")
+        zip_bytes = make_zip({"pack_zip/style.json": json.dumps(zip_doc).encode("utf-8")})
+        zipped = client.post(
+            "/catalog/style-packs:import",
+            files={"file": ("pack_zip.zip", zip_bytes, "application/zip")},
+            headers=AUTH,
+        )
+        assert zipped.status_code == 200, zipped.text
+        zipped_body = StylePackImportResponse.model_validate(zipped.json())
+        assert zipped_body.stylePack.id == "pack_zip"
+        assert (packs_dir / "pack_zip" / "style.json").is_file()
+
+
+def test_import_style_pack_rejects_missing_tokens_external_refs_and_zip_traversal(
+    tmp_path: Path,
+) -> None:
+    app = make_app(tmp_path)
+    packs_dir = Path(app.state.settings.laina_data_dir) / "style-packs"
+
+    with TestClient(app) as client:
+        missing = style_pack_document(id="sin_token")
+        del missing["colors"]["accent"]
+        response = client.post("/catalog/style-packs:import", json=missing, headers=AUTH)
+        assert response.status_code == 422
+        body = ErrorResponse.model_validate(response.json())
+        assert body.code == "CATALOG_VALIDATION_ERROR"
+        assert "accent" in (body.details or "")
+        assert not (packs_dir / "sin_token").exists()
+
+        external = style_pack_document(id="externo")
+        external["typography"] = {"headingFamily": "url(https://evil.example/font.woff2)"}
+        response_ext = client.post(
+            "/catalog/style-packs:import", json=external, headers=AUTH
+        )
+        assert response_ext.status_code == 422
+        ext_body = ErrorResponse.model_validate(response_ext.json())
+        assert ext_body.code == "CATALOG_VALIDATION_ERROR"
+        assert "typography" in (ext_body.details or "")
+        assert not (packs_dir / "externo").exists()
+
+        traversal_zip = make_zip(
+            {
+                "../evil.txt": b"escapar",
+                "style.json": json.dumps(style_pack_document(id="malo")).encode("utf-8"),
+            }
+        )
+        response_zip = client.post(
+            "/catalog/style-packs:import",
+            files={"file": ("malo.zip", traversal_zip, "application/zip")},
+            headers=AUTH,
+        )
+        assert response_zip.status_code == 422
+        zip_body = ErrorResponse.model_validate(response_zip.json())
+        assert zip_body.code == "CATALOG_VALIDATION_ERROR"
+        assert "traversal" in (zip_body.details or "").lower()
+        assert not (packs_dir / "malo").exists()

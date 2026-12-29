@@ -19,6 +19,7 @@ export interface CatalogStylePack {
   description: string;
   colorTokens: string[];
   angles: string[];
+  colors?: Record<string, string>;
 }
 
 export interface CatalogSlot {
@@ -90,6 +91,29 @@ export const EMPTY_VISUAL_CATALOG: VisualCatalog = {
 };
 
 const COLOR_TOKEN_PATTERN = /^[a-z][a-zA-Z0-9._-]*$/;
+const SAFE_COLOR_VALUE_PATTERN =
+  /^(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|(?:rgb|rgba|hsl|hsla)\([0-9.,%/\s-]+\)|[a-zA-Z]{3,24})$/;
+const EXTERNAL_REFERENCE_PATTERN = /(?:url\s*\(|https?:|@import|data:|javascript:|file:)/i;
+
+const IMPORTED_STYLE_PACK_COLORS = new Map<string, Record<string, string>>();
+
+function isSafeCssColor(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    SAFE_COLOR_VALUE_PATTERN.test(value.trim()) &&
+    !EXTERNAL_REFERENCE_PATTERN.test(value)
+  );
+}
+
+function parseColorMap(raw: unknown): Record<string, string> {
+  const record = asRecord(raw);
+  const colors: Record<string, string> = {};
+  for (const [token, value] of Object.entries(record)) {
+    if (!isColorTokenName(token) || !isSafeCssColor(value)) continue;
+    colors[token] = value.trim();
+  }
+  return colors;
+}
 
 /**
  * El tipo generado del contrato representa `props` como tupla de 0 a 8 elementos;
@@ -143,12 +167,24 @@ function parseStylePacks(entries: unknown): CatalogStylePack[] {
     const record = asRecord(entry);
     const id = asString(record.id);
     if (!id) continue;
+    const directColors = parseColorMap(record.colors);
+    const nestedTokens = asRecord(record.tokens);
+    const colors =
+      Object.keys(directColors).length > 0
+        ? directColors
+        : Object.keys(parseColorMap(nestedTokens.colors)).length > 0
+          ? parseColorMap(nestedTokens.colors)
+          : parseColorMap(nestedTokens);
+    if (Object.keys(colors).length > 0) {
+      IMPORTED_STYLE_PACK_COLORS.set(id, colors);
+    }
     parsed.push({
       id,
       label: asString(record.label) || id,
       description: asString(record.description),
       colorTokens: asStringArray(record.colorTokens).filter(isColorTokenName),
       angles: asStringArray(record.angles),
+      colors,
     });
   }
   return parsed;
@@ -639,16 +675,29 @@ const STYLE_PACK_TOKENS: Record<string, StylePackTokens> = {
   neobrutalism,
 };
 
+/** Mapa de colores de un Style Pack (integrado o importado en el catálogo). */
+export function getStylePackColorMap(
+  stylePackId: string,
+  catalog?: VisualCatalog | null,
+): Record<string, string> | null {
+  const fromCatalog = catalog?.stylePacks.find((pack) => pack.id === stylePackId)?.colors;
+  if (fromCatalog && Object.keys(fromCatalog).length > 0) return fromCatalog;
+  const imported = IMPORTED_STYLE_PACK_COLORS.get(stylePackId);
+  if (imported && Object.keys(imported).length > 0) return imported;
+  const pack = STYLE_PACK_TOKENS[stylePackId];
+  if (!pack) return null;
+  return pack.colors as Record<string, string>;
+}
+
 /** Color real del token en el Style Pack activo, solo para la muestra visual. */
 export function getTokenSwatchColor(
   stylePackId: string,
   token: string | null | undefined,
+  catalog?: VisualCatalog | null,
 ): string | null {
   if (!token) return null;
-  const pack = STYLE_PACK_TOKENS[stylePackId];
-  if (!pack) return null;
-  const colors = pack.colors as Record<string, string>;
-  return colors[token] ?? null;
+  const colors = getStylePackColorMap(stylePackId, catalog);
+  return colors?.[token] ?? null;
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {

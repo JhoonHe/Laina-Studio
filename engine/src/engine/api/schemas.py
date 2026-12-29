@@ -23,7 +23,25 @@ from engine.core.models.storyboard import (
     VoiceConfig,
 )
 
+# El contrato relajó `StylePackId` de enum cerrado a string validado (RootModel).
+# Se mantiene `.value` como alias compatible para los consumidores existentes.
+if not hasattr(StylePackId, "value"):
+    StylePackId.value = property(lambda self: self.root)  # type: ignore[attr-defined]
+
 SCHEMA_VERSION = "1.0.0"
+
+STYLE_PACK_ASSET_ID_PATTERN = "^[a-z0-9][a-z0-9_-]*$"
+STYLE_PACK_COLOR_PATTERN = (
+    r"^(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}"
+    r"|(?:rgb|rgba|hsl|hsla)\([0-9.,%/\s-]+\)"
+    r"|[a-zA-Z]{3,24})$"
+)
+StylePackAssetId = Annotated[
+    str, Field(min_length=1, max_length=64, pattern=STYLE_PACK_ASSET_ID_PATTERN)
+]
+StylePackColor = Annotated[
+    str, Field(min_length=1, max_length=64, pattern=STYLE_PACK_COLOR_PATTERN)
+]
 
 
 class _ClosedModel(BaseModel):
@@ -99,6 +117,62 @@ class CatalogResponse(BaseModel):
     poses: list[str] = Field(default_factory=list)
 
 
+class StylePackColorPalette(_ClosedModel):
+    background: StylePackColor
+    surface: StylePackColor
+    ink: StylePackColor
+    primary: StylePackColor
+    accent: StylePackColor
+    highlight: StylePackColor
+    muted: StylePackColor
+
+
+class StylePackTypography(_ClosedModel):
+    headingFamily: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    bodyFamily: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    captionFamily: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+
+
+class StylePackAssets(_ClosedModel):
+    templates: list[StylePackAssetId] | None = None
+    characters: list[StylePackAssetId] | None = None
+    props: list[StylePackAssetId] | None = None
+    cards: list[StylePackAssetId] | None = None
+    variants: dict[str, list[StylePackAssetId]] | None = None
+
+
+class StylePackDocument(_ClosedModel):
+    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    id: StylePackAssetId
+    label: Annotated[str, Field(min_length=1, max_length=100)]
+    description: Annotated[str, Field(min_length=1, max_length=500)]
+    colors: StylePackColorPalette
+    typography: StylePackTypography | None = None
+    assets: StylePackAssets | None = None
+
+
+class StylePackIssue(_ClosedModel):
+    path: str
+    message: str
+
+
+class CatalogReloadResponse(_ClosedModel):
+    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    ok: bool
+    catalog: CatalogResponse
+    errors: list[StylePackIssue]
+    warnings: list[StylePackIssue]
+    loadedStylePacks: list[str]
+
+
+class StylePackImportResponse(_ClosedModel):
+    schema_version: Literal["1.0.0"] = SCHEMA_VERSION
+    imported: bool
+    stylePack: StylePackDocument
+    catalog: CatalogResponse
+    warnings: list[StylePackIssue] = Field(default_factory=list)
+
+
 # -- Proyectos y escenas ----------------------------------------------------
 
 
@@ -123,7 +197,7 @@ class ProjectListResponse(_ClosedModel):
 class CreateProjectRequest(_ClosedModel):
     topic: Annotated[str, Field(min_length=3, max_length=300)]
     title: Annotated[str | None, Field(max_length=140)] = None
-    stylePack: StylePackId = StylePackId.editorial
+    stylePack: StylePackId = Field(default_factory=lambda: StylePackId("editorial"))
     targetDurationSec: Annotated[float, Field(ge=30.0, le=60.0)] = 45.0
     fps: Fps = Fps.integer_30
     voice: VoiceConfig | None = None
@@ -178,6 +252,7 @@ class JobListResponse(_ClosedModel):
 
 
 __all__ = [
+    "CatalogReloadResponse",
     "CatalogResponse",
     "CreateJobRequest",
     "CreateProjectRequest",
@@ -196,6 +271,12 @@ __all__ = [
     "SCHEMA_VERSION",
     "SceneListResponse",
     "ShutdownResponse",
+    "StylePackAssets",
+    "StylePackColorPalette",
+    "StylePackDocument",
+    "StylePackImportResponse",
+    "StylePackIssue",
+    "StylePackTypography",
     "UpdateProjectRequest",
     "UpdateSceneRequest",
 ]

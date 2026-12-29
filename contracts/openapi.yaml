@@ -71,7 +71,7 @@ paths:
   /catalog:
     get:
       tags: [Catalog]
-      summary: Devuelve el catálogo visual activo (catalog.json)
+      summary: Devuelve el catálogo visual activo (catalog.json base fusionado con Style Packs locales)
       operationId: getCatalog
       responses:
         "200":
@@ -82,6 +82,74 @@ paths:
                 $ref: "#/components/schemas/CatalogResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /catalog/reload:
+    post:
+      tags: [Catalog]
+      summary: Relee y valida en caliente el catálogo base y los Style Packs de usuario
+      description: >
+        Relee `render/src/remotion/catalog.json` y cada
+        `<LAINA_DATA_DIR>/style-packs/<id>/style.json`, valida estrictamente
+        los paquetes de usuario (esquema, tokens obligatorios, sin path
+        traversal ni URLs/recursos externos) y devuelve un informe estructurado
+        con errores, advertencias, Style Packs cargados y el catálogo combinado.
+        Los paquetes inválidos se omiten del catálogo sin tumbar el motor.
+      operationId: reloadCatalog
+      responses:
+        "200":
+          description: Informe de validación y catálogo combinado actualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogReloadResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /catalog/style-packs:import:
+    post:
+      tags: [Catalog]
+      summary: Importa un Style Pack local desde style.json o un paquete .zip
+      description: >
+        Acepta un JSON `StylePackDocument` (`application/json` o parte
+        `multipart/form-data` con campo `file`) o un archivo `.zip` con un
+        único `style.json`. Valida esquema, tokens obligatorios, ausencia de
+        path traversal y referencias externas; si es válido lo persiste
+        atómicamente en `<LAINA_DATA_DIR>/style-packs/<id>/style.json` y
+        devuelve el catálogo combinado actualizado.
+      operationId: importStylePack
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Archivo style.json o paquete .zip que contiene style.json.
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StylePackDocument"
+      responses:
+        "200":
+          description: Style Pack importado y catálogo combinado actualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StylePackImportResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -825,6 +893,188 @@ components:
           type: array
           items:
             type: object
+        colorTokens:
+          type: array
+          items:
+            type: string
+        angles:
+          type: array
+          items:
+            type: string
+        expressions:
+          type: array
+          items:
+            type: string
+        poses:
+          type: array
+          items:
+            type: string
+
+    StylePackAssetId:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: "^[a-z0-9][a-z0-9_-]*$"
+      description: Identificador seguro de asset, plantilla o variante (sin rutas ni esquemas URL).
+
+    StylePackColorPalette:
+      type: object
+      additionalProperties: false
+      required: [background, surface, ink, primary, accent, highlight, muted]
+      properties:
+        background:
+          $ref: "#/components/schemas/StylePackColorValue"
+        surface:
+          $ref: "#/components/schemas/StylePackColorValue"
+        ink:
+          $ref: "#/components/schemas/StylePackColorValue"
+        primary:
+          $ref: "#/components/schemas/StylePackColorValue"
+        accent:
+          $ref: "#/components/schemas/StylePackColorValue"
+        highlight:
+          $ref: "#/components/schemas/StylePackColorValue"
+        muted:
+          $ref: "#/components/schemas/StylePackColorValue"
+
+    StylePackColorValue:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{4}|#[0-9a-fA-F]{8}|#[0-9a-fA-F]{6}|(?:rgb|rgba|hsl|hsla)\([0-9.,%/\s-]+\)|[a-zA-Z]{3,24})$'
+      description: Color CSS local del Style Pack (hex, rgb/hsl o nombre de color); nunca `url()` ni recursos externos.
+
+    StylePackTypography:
+      type: object
+      additionalProperties: false
+      description: Tipografías locales opcionales; se prohíben URLs, `@import` y rutas de archivo.
+      properties:
+        headingFamily:
+          type: string
+          minLength: 1
+          maxLength: 120
+        bodyFamily:
+          type: string
+          minLength: 1
+          maxLength: 120
+        captionFamily:
+          type: string
+          minLength: 1
+          maxLength: 120
+
+    StylePackAssets:
+      type: object
+      additionalProperties: false
+      description: Mapa opcional de assets y variantes del catálogo base compatibles con el Style Pack.
+      properties:
+        templates:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/StylePackAssetId"
+        characters:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/StylePackAssetId"
+        props:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/StylePackAssetId"
+        cards:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/StylePackAssetId"
+        variants:
+          type: object
+          additionalProperties:
+            type: array
+            uniqueItems: true
+            items:
+              $ref: "#/components/schemas/StylePackAssetId"
+
+    StylePackDocument:
+      type: object
+      additionalProperties: false
+      description: >
+        Contrato formal de `style.json` para extender los Style Packs de Laina
+        Studio sin modificar el código de `render/`. Se persiste en
+        `<LAINA_DATA_DIR>/style-packs/<id>/style.json`.
+      required: [schema_version, id, label, description, colors]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        id:
+          $ref: "#/components/schemas/StylePackAssetId"
+          description: Identificador del Style Pack; debe coincidir con el nombre de la carpeta y no puede reservar un pack integrado.
+        label:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          minLength: 1
+          maxLength: 500
+        colors:
+          $ref: "#/components/schemas/StylePackColorPalette"
+        typography:
+          $ref: "#/components/schemas/StylePackTypography"
+        assets:
+          $ref: "#/components/schemas/StylePackAssets"
+
+    StylePackIssue:
+      type: object
+      additionalProperties: false
+      required: [path, message]
+      properties:
+        path:
+          type: string
+        message:
+          type: string
+
+    CatalogReloadResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, ok, catalog, errors, warnings, loadedStylePacks]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        ok:
+          type: boolean
+        catalog:
+          $ref: "#/components/schemas/CatalogResponse"
+        errors:
+          type: array
+          items:
+            $ref: "#/components/schemas/StylePackIssue"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/StylePackIssue"
+        loadedStylePacks:
+          type: array
+          items:
+            type: string
+
+    StylePackImportResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, imported, stylePack, catalog]
+      properties:
+        schema_version:
+          const: "1.0.0"
+        imported:
+          type: boolean
+        stylePack:
+          $ref: "#/components/schemas/StylePackDocument"
+        catalog:
+          $ref: "#/components/schemas/CatalogResponse"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/StylePackIssue"
 
     Project:
       type: object

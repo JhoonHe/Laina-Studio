@@ -8,6 +8,8 @@ type Schemas = components['schemas'];
 export type HealthResponse = Schemas['HealthResponse'];
 export type ShutdownResponse = Schemas['ShutdownResponse'];
 export type CatalogResponse = Schemas['CatalogResponse'];
+export type CatalogReloadResponse = Schemas['CatalogReloadResponse'];
+export type StylePackImportResponse = Schemas['StylePackImportResponse'];
 export type Project = Schemas['Project'];
 export type ProjectListResponse = Schemas['ProjectListResponse'];
 export type CreateProjectRequest = Schemas['CreateProjectRequest'];
@@ -95,7 +97,8 @@ export class StudioApiClient {
     const headers = new Headers(init?.headers);
     headers.set('Authorization', `Bearer ${this.token}`);
     const hasBody = init?.body !== undefined && init?.body !== null;
-    if (hasBody && !headers.has('Content-Type')) {
+    const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
+    if (hasBody && !isFormData && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
 
@@ -122,6 +125,24 @@ export class StudioApiClient {
 
   getCatalog(): Promise<CatalogResponse> {
     return this.request<CatalogResponse>('/catalog');
+  }
+
+  reloadCatalog(): Promise<CatalogReloadResponse> {
+    return this.request<CatalogReloadResponse>('/catalog/reload', { method: 'POST' });
+  }
+
+  importStylePack(file: File | Blob, filename?: string): Promise<StylePackImportResponse> {
+    const form = new FormData();
+    const resolvedName =
+      filename ??
+      (typeof File !== 'undefined' && file instanceof File && file.name
+        ? file.name
+        : 'style.json');
+    form.append('file', file, resolvedName);
+    return this.request<StylePackImportResponse>('/catalog/style-packs:import', {
+      method: 'POST',
+      body: form,
+    });
   }
 
   listProjects(): Promise<ProjectListResponse> {

@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from engine.core.catalog_validator import CatalogValidator
+from engine.core.catalog_validator import (
+    Catalog,
+    CatalogValidator,
+    REQUIRED_COLOR_TOKENS,
+    build_combined_catalog,
+    validate_style_pack_document,
+)
 from engine.core.errors import CatalogValidationError
 from engine.core.models.storyboard import ColorToken, Scene, Storyboard
 
@@ -292,3 +298,115 @@ def test_storyboard_rejects_bad_scene(validator: CatalogValidator) -> None:
     )
     with pytest.raises(CatalogValidationError):
         validator.validate_storyboard(storyboard)
+
+
+# -- Style Packs importables (style.json) -------------------------------
+
+
+def make_style_document(**overrides) -> dict:
+    data = {
+        "schema_version": "1.0.0",
+        "id": "mi_estilo",
+        "label": "Mi estilo",
+        "description": "Style Pack de prueba importable.",
+        "colors": {
+            "background": "#F3EBDD",
+            "surface": "#FFFBF4",
+            "ink": "#2B2420",
+            "primary": "#E85D4A",
+            "accent": "#1E6E6A",
+            "highlight": "#F2B84B",
+            "muted": "#8E7F72",
+        },
+        "typography": {
+            "headingFamily": '"Fraunces", Georgia, serif',
+            "bodyFamily": '"DM Sans", "Segoe UI", sans-serif',
+        },
+        "assets": {
+            "templates": ["vertical-explainer"],
+            "characters": ["lumi"],
+            "variants": {"lumi": ["classic", "hoodie"]},
+        },
+    }
+    data.update(overrides)
+    return data
+
+
+def test_validate_style_pack_document_accepts_valid_document() -> None:
+    base = Catalog(load_catalog_dict())
+    result = validate_style_pack_document(make_style_document(), base_catalog=base)
+    assert result.ok is True
+    assert result.errors == []
+    assert result.document is not None
+    assert result.document["id"] == "mi_estilo"
+    assert list(result.document["colors"]) == list(REQUIRED_COLOR_TOKENS)
+
+
+def test_validate_style_pack_document_rejects_missing_token() -> None:
+    document = make_style_document()
+    del document["colors"]["accent"]
+    result = validate_style_pack_document(document, base_catalog=load_catalog_dict())
+    assert result.ok is False
+    assert any("accent" in issue.message for issue in result.errors)
+
+
+def test_validate_style_pack_document_rejects_external_references() -> None:
+    typography = make_style_document(
+        typography={"headingFamily": "url(https://evil.example/font.woff2)"}
+    )
+    result = validate_style_pack_document(typography, base_catalog=load_catalog_dict())
+    assert result.ok is False
+    assert any("tipography" in issue.message or "typography" in issue.message for issue in result.errors)
+
+    urlColor = make_style_document()
+    urlColor["colors"]["primary"] = "url(https://evil.example/color.svg)"
+    result_color = validate_style_pack_document(urlColor, base_catalog=load_catalog_dict())
+    assert result_color.ok is False
+    assert any("colors.primary" in issue.message for issue in result_color.errors)
+
+
+def test_validate_style_pack_document_rejects_path_traversal_and_reserved_ids() -> None:
+    traversal = make_style_document(id="../evil")
+    result = validate_style_pack_document(traversal, base_catalog=load_catalog_dict())
+    assert result.ok is False
+    assert any("id" in issue.message for issue in result.errors)
+
+    bad_assets = make_style_document()
+    bad_assets["assets"]["templates"] = ["../vertical-explainer"]
+    result_assets = validate_style_pack_document(bad_assets, base_catalog=load_catalog_dict())
+    assert result_assets.ok is False
+    assert any("assets.templates" in issue.message for issue in result_assets.errors)
+
+    reserved = make_style_document(id="editorial")
+    result_reserved = validate_style_pack_document(reserved, base_catalog=load_catalog_dict())
+    assert result_reserved.ok is False
+    assert any("reservado" in issue.message for issue in result_reserved.errors)
+
+
+def test_build_combined_catalog_merges_valid_and_reports_invalid(tmp_path: Path) -> None:
+    packs_dir = tmp_path / "style-packs"
+    valid_dir = packs_dir / "mi_estilo"
+    valid_dir.mkdir(parents=True)
+    (valid_dir / "style.json").write_text(
+        json.dumps(make_style_document(), ensure_ascii=False),
+        encoding="utf-8",
+    )
+    invalid_dir = packs_dir / "roto"
+    invalid_dir.mkdir(parents=True)
+    broken = make_style_document(id="roto")
+    del broken["colors"]["ink"]
+    (invalid_dir / "style.json").write_text(json.dumps(broken), encoding="utf-8")
+
+    result = build_combined_catalog(load_catalog_dict(), packs_dir)
+    assert result.loaded_style_packs == ["mi_estilo"]
+    assert "mi_estilo" in result.data["stylePacks"]
+    assert result.data["stylePacks"]["mi_estilo"]["colors"]["primary"] == "#E85D4A"
+    assert any(issue.path.endswith("roto/style.json") for issue in result.errors)
+
+    validator = CatalogValidator(Catalog(result.data))
+    storyboard = make_storyboard(style_pack="mi_estilo")
+    validator.validate_storyboard(storyboard)
+
+    missing = make_storyboard(style_pack="no_registrado")
+    with pytest.raises(CatalogValidationError):
+        validator.validate_storyboard(missing)

@@ -6,9 +6,9 @@
  */
 
 /**
- * Identificador de Style Pack registrado en render/src/remotion/styles/.
+ * Identificador de Style Pack registrado en el catálogo visual activo (integrado en render/src/remotion/styles/ o local en <LAINA_DATA_DIR>/style-packs/<id>/style.json); se valida dinámicamente contra catalog.json fusionado.
  */
-export type StylePackId = "editorial" | "neobrutalism";
+export type StylePackId = string;
 /**
  * Ángulo de vista del asset visual parametrizado.
  */

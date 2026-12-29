@@ -87,11 +87,10 @@
   "$defs": {
     "StylePackId": {
       "type": "string",
-      "enum": [
-        "editorial",
-        "neobrutalism"
-      ],
-      "description": "Identificador de Style Pack registrado en render/src/remotion/styles/."
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "description": "Identificador de Style Pack registrado en el catálogo visual activo (integrado en render/src/remotion/styles/ o local en <LAINA_DATA_DIR>/style-packs/<id>/style.json); se valida dinámicamente contra catalog.json fusionado."
     },
     "Angle": {
       "type": "string",

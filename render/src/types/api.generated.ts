@@ -48,10 +48,50 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Devuelve el catálogo visual activo (catalog.json) */
+        /** Devuelve el catálogo visual activo (catalog.json base fusionado con Style Packs locales) */
         get: operations["getCatalog"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relee y valida en caliente el catálogo base y los Style Packs de usuario
+         * @description Relee `render/src/remotion/catalog.json` y cada `<LAINA_DATA_DIR>/style-packs/<id>/style.json`, valida estrictamente los paquetes de usuario (esquema, tokens obligatorios, sin path traversal ni URLs/recursos externos) y devuelve un informe estructurado con errores, advertencias, Style Packs cargados y el catálogo combinado. Los paquetes inválidos se omiten del catálogo sin tumbar el motor.
+         */
+        post: operations["reloadCatalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/style-packs:import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Importa un Style Pack local desde style.json o un paquete .zip
+         * @description Acepta un JSON `StylePackDocument` (`application/json` o parte `multipart/form-data` con campo `file`) o un archivo `.zip` con un único `style.json`. Valida esquema, tokens obligatorios, ausencia de path traversal y referencias externas; si es válido lo persiste atómicamente en `<LAINA_DATA_DIR>/style-packs/<id>/style.json` y devuelve el catálogo combinado actualizado.
+         */
+        post: operations["importStylePack"];
         delete?: never;
         options?: never;
         head?: never;
@@ -399,6 +439,72 @@ export interface components {
             characters: Record<string, never>[];
             props: Record<string, never>[];
             cards: Record<string, never>[];
+            colorTokens?: string[];
+            angles?: string[];
+            expressions?: string[];
+            poses?: string[];
+        };
+        /** @description Identificador seguro de asset, plantilla o variante (sin rutas ni esquemas URL). */
+        StylePackAssetId: string;
+        StylePackColorPalette: {
+            background: components["schemas"]["StylePackColorValue"];
+            surface: components["schemas"]["StylePackColorValue"];
+            ink: components["schemas"]["StylePackColorValue"];
+            primary: components["schemas"]["StylePackColorValue"];
+            accent: components["schemas"]["StylePackColorValue"];
+            highlight: components["schemas"]["StylePackColorValue"];
+            muted: components["schemas"]["StylePackColorValue"];
+        };
+        /** @description Color CSS local del Style Pack (hex, rgb/hsl o nombre de color); nunca `url()` ni recursos externos. */
+        StylePackColorValue: string;
+        /** @description Tipografías locales opcionales; se prohíben URLs, `@import` y rutas de archivo. */
+        StylePackTypography: {
+            headingFamily?: string;
+            bodyFamily?: string;
+            captionFamily?: string;
+        };
+        /** @description Mapa opcional de assets y variantes del catálogo base compatibles con el Style Pack. */
+        StylePackAssets: {
+            templates?: components["schemas"]["StylePackAssetId"][];
+            characters?: components["schemas"]["StylePackAssetId"][];
+            props?: components["schemas"]["StylePackAssetId"][];
+            cards?: components["schemas"]["StylePackAssetId"][];
+            variants?: {
+                [key: string]: components["schemas"]["StylePackAssetId"][];
+            };
+        };
+        /** @description Contrato formal de `style.json` para extender los Style Packs de Laina Studio sin modificar el código de `render/`. Se persiste en `<LAINA_DATA_DIR>/style-packs/<id>/style.json`. */
+        StylePackDocument: {
+            /** @constant */
+            schema_version: "1.0.0";
+            /** @description Identificador del Style Pack; debe coincidir con el nombre de la carpeta y no puede reservar un pack integrado. */
+            id: components["schemas"]["StylePackAssetId"];
+            label: string;
+            description: string;
+            colors: components["schemas"]["StylePackColorPalette"];
+            typography?: components["schemas"]["StylePackTypography"];
+            assets?: components["schemas"]["StylePackAssets"];
+        };
+        StylePackIssue: {
+            path: string;
+            message: string;
+        };
+        CatalogReloadResponse: {
+            /** @constant */
+            schema_version: "1.0.0";
+            ok: boolean;
+            catalog: components["schemas"]["CatalogResponse"];
+            errors: components["schemas"]["StylePackIssue"][];
+            warnings: components["schemas"]["StylePackIssue"][];
+            loadedStylePacks: string[];
+        };
+        StylePackImportResponse: {
+            /** @constant */
+            schema_version: "1.0.0";
+            imported: boolean;
+            stylePack: components["schemas"]["StylePackDocument"];
+            catalog: components["schemas"]["CatalogResponse"];
+            warnings?: components["schemas"]["StylePackIssue"][];
         };
         Project: {
             /** @constant */
@@ -486,11 +592,8 @@ export interface components {
             schema_version: "1.0.0";
             items: components["schemas"]["job.schema"][];
         };
-        /**
-         * @description Identificador de Style Pack registrado en render/src/remotion/styles/.
-         * @enum {string}
-         */
-        StylePackId: "editorial" | "neobrutalism";
+        /** @description Identificador de Style Pack registrado en el catálogo visual activo (integrado en render/src/remotion/styles/ o local en <LAINA_DATA_DIR>/style-packs/<id>/style.json); se valida dinámicamente contra catalog.json fusionado. */
+        StylePackId: string;
         /**
          * @description Ángulo de vista del asset visual parametrizado.
          * @enum {string}
@@ -671,11 +774,8 @@ export interface components {
             /** @description Lista ordenada de escenas que componen el video. */
             scenes: components["schemas"]["Scene"][];
             $defs: {
-                /**
-                 * @description Identificador de Style Pack registrado en render/src/remotion/styles/.
-                 * @enum {string}
-                 */
-                StylePackId: "editorial" | "neobrutalism";
+                /** @description Identificador de Style Pack registrado en el catálogo visual activo (integrado en render/src/remotion/styles/ o local en <LAINA_DATA_DIR>/style-packs/<id>/style.json); se valida dinámicamente contra catalog.json fusionado. */
+                StylePackId: string;
                 /**
                  * @description Ángulo de vista del asset visual parametrizado.
                  * @enum {string}
@@ -1281,6 +1381,63 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    reloadCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Informe de validación y catálogo combinado actualizado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogReloadResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    importStylePack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description Archivo style.json o paquete .zip que contiene style.json.
+                     */
+                    file: string;
+                };
+                "application/json": components["schemas"]["StylePackDocument"];
+            };
+        };
+        responses: {
+            /** @description Style Pack importado y catálogo combinado actualizado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StylePackImportResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            422: components["responses"]["ValidationError"];
             500: components["responses"]["InternalError"];
         };
     };

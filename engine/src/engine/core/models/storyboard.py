@@ -18,9 +18,13 @@ class Fps(IntEnum):
     integer_60 = 60
 
 
-class StylePackId(StrEnum):
-    editorial = 'editorial'
-    neobrutalism = 'neobrutalism'
+class StylePackId(RootModel[str]):
+    root: Annotated[
+        str, Field(max_length=64, min_length=1, pattern='^[a-z][a-z0-9_-]*$')
+    ]
+    """
+    Identificador de Style Pack registrado en el catálogo visual activo (integrado en render/src/remotion/styles/ o local en <LAINA_DATA_DIR>/style-packs/<id>/style.json); se valida dinámicamente contra catalog.json fusionado.
+    """
 
 
 class Angle(StrEnum):
