@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { CatalogResponse, GenerateScriptRequest, Project } from '../../api/client';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { StatusBadge } from '../../components/StatusBadge';
-import type { JobType } from '../../types/job.generated';
+import type { JobProgressInfo } from '../../state/studioReducer';
+import type { Job, JobType } from '../../types/job.generated';
 import type { Scene, Storyboard, StylePackId } from '../../types/storyboard.generated';
 import { parseCatalog } from './catalog';
 import { describeApiError, type EditorErrorInfo } from './errors';
@@ -15,6 +16,9 @@ export interface SceneListPanelProps {
   draftSceneId: string | null;
   catalog: CatalogResponse | null;
   activeJob: boolean;
+  /** Trabajos del proyecto para reflejar progreso y estado en vivo en cada fase. */
+  jobs?: Job[];
+  jobProgressById?: Record<string, JobProgressInfo>;
   onSelectScene: (sceneId: string) => void;
   onGenerateScript: (request: GenerateScriptRequest) => Promise<void>;
   onImportScript: (storyboard: Storyboard) => Promise<void>;
@@ -38,6 +42,21 @@ const INPUT_CLASS =
   'mt-1 w-full rounded-md border border-slate-600 bg-slate-950 px-3 py-1.5 text-sm text-slate-100 disabled:opacity-60';
 const LABEL_CLASS = 'block text-xs font-medium text-slate-300';
 
+type PhaseStatusState = 'idle' | 'running' | 'pending' | 'error';
+
+interface PhaseStatus {
+  state: PhaseStatusState;
+  percent: number;
+  title: string;
+  detail: string | null;
+}
+
+function progressPercent(job: Job, info?: JobProgressInfo): number {
+  const value = info?.progress ?? job.progress;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.round(Math.min(1, Math.max(0, value)) * 100);
+}
+
 export function SceneListPanel({
   project,
   scenes,
@@ -45,6 +64,8 @@ export function SceneListPanel({
   draftSceneId,
   catalog,
   activeJob,
+  jobs = [],
+  jobProgressById = {},
   onSelectScene,
   onGenerateScript,
   onImportScript,
@@ -132,6 +153,72 @@ export function SceneListPanel({
     } finally {
       setSubmitting(false);
     }
+  }
+
+  const projectJobs = useMemo(
+    () =>
+      jobs
+        .filter((job) => job.project_id === project.id)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    [jobs, project.id],
+  );
+
+  function resolvePhaseStatus(action: PhaseAction): PhaseStatus {
+    const matchesActivePhase = (job: Job): boolean => {
+      if (job.type === action.type) return true;
+      if (job.type === 'full_pipeline' && action.type !== 'full_pipeline') {
+        const phase = jobProgressById[job.id]?.phase ?? job.phase;
+        return phase === action.type;
+      }
+      return false;
+    };
+
+    const active = projectJobs.find(
+      (job) =>
+        (job.status === 'pending' || job.status === 'running') && matchesActivePhase(job),
+    );
+    if (active) {
+      const info = jobProgressById[active.id];
+      const percent = progressPercent(active, info);
+      if (active.status === 'pending') {
+        return {
+          state: 'pending',
+          percent,
+          title: `${action.label}: en cola (${percent}%)`,
+          detail: `${percent}% · En cola`,
+        };
+      }
+      const phase = info?.phase ?? active.phase;
+      return {
+        state: 'running',
+        percent,
+        title: `${action.label}: ${phase} (${percent}%)`,
+        detail: `${percent}%`,
+      };
+    }
+
+    const failed = projectJobs.find((job) => {
+      if (job.status !== 'failed') return false;
+      if (job.type === action.type) return true;
+      return (
+        job.type === 'full_pipeline' &&
+        action.type !== 'full_pipeline' &&
+        (job.error?.phase === action.type || job.phase === action.type)
+      );
+    });
+    if (failed) {
+      const error = failed.error;
+      return {
+        state: 'error',
+        percent: progressPercent(failed, jobProgressById[failed.id]),
+        title: error
+          ? `${action.label}: ${error.code} · ${error.message}`
+          : `${action.label}: error reciente`,
+        detail: 'Error',
+      };
+    }
+
+    return { state: 'idle', percent: 0, title: action.label, detail: null };
   }
 
   return (
@@ -261,18 +348,51 @@ export function SceneListPanel({
               Acciones por fase
             </h3>
             <div className="mt-2 flex flex-wrap gap-2">
-              {PHASE_ACTIONS.map((action) => (
-                <button
-                  key={action.type}
-                  type="button"
-                  data-phase={action.type}
-                  disabled={submitting || activeJob}
-                  onClick={() => void handleRunPhase(action.type, action.label)}
-                  className="rounded-md border border-slate-600 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-                >
-                  {action.label}
-                </button>
-              ))}
+              {PHASE_ACTIONS.map((action) => {
+                const status = resolvePhaseStatus(action);
+                const active = status.state === 'running' || status.state === 'pending';
+                return (
+                  <button
+                    key={action.type}
+                    type="button"
+                    data-phase={action.type}
+                    data-state={status.state}
+                    data-progress={status.percent}
+                    aria-label={action.label}
+                    aria-busy={status.state === 'running' ? true : undefined}
+                    title={status.title}
+                    disabled={submitting || activeJob}
+                    onClick={() => void handleRunPhase(action.type, action.label)}
+                    className={`relative overflow-hidden rounded-md border px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${
+                      status.state === 'running'
+                        ? 'border-sky-400 bg-sky-950/60 text-sky-100'
+                        : status.state === 'pending'
+                          ? 'border-amber-400 bg-amber-950/40 text-amber-100'
+                          : status.state === 'error'
+                            ? 'border-rose-500 bg-rose-950/40 text-rose-100'
+                            : 'border-slate-600 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    {active ? (
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-y-0 left-0 ${
+                          status.state === 'running' ? 'bg-sky-500/30' : 'bg-amber-500/20'
+                        }`}
+                        style={{ width: `${status.percent}%` }}
+                      />
+                    ) : null}
+                    <span className="relative z-10 flex items-center gap-1.5">
+                      <span>{action.label}</span>
+                      {status.detail ? (
+                        <span className="rounded bg-slate-950/70 px-1 py-0.5 text-[10px] font-semibold">
+                          {status.detail}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
             {activeJob ? (
               <p className="mt-2 text-xs text-amber-300">

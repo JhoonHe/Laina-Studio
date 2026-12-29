@@ -147,6 +147,9 @@ describe('JobQueuePanel — cola persistente en vivo', () => {
     await screen.findByText('En ejecución');
     expect(screen.getByText('123 / 450')).toBeInTheDocument();
     expect(screen.getByText('scene-2')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Ver log de eventos/ })).toHaveTextContent(
+      'Ver log de eventos (1)',
+    );
   });
 
   it('muestra el banner de OOM con el perfil de reintento', async () => {
@@ -191,16 +194,25 @@ describe('JobQueuePanel — cola persistente en vivo', () => {
     const retried = makeJob({ id: 'job-2', status: 'pending', phase: 'queued', progress: 0 });
     const { calls, user } = await setup({ jobs: [failed], retryResult: retried });
 
+    const toggle = await screen.findByRole('button', { name: /Historial de trabajos/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Fallido')).not.toBeInTheDocument();
+    await user.click(toggle);
     expect(await screen.findByText('Fallido')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Reintentar' }));
     await waitFor(() => expect(calls.retry).toEqual(['job-2']));
   });
 
-  it('lista el historial de trabajos finalizados', async () => {
+  it('lista el historial de trabajos finalizados al expandirlo', async () => {
     const done = makeJob({ id: 'job-3', status: 'done', phase: 'completed', progress: 1 });
-    await setup({ jobs: [done] });
+    const { user } = await setup({ jobs: [done] });
 
-    await screen.findByText('Historial de trabajos');
+    const toggle = await screen.findByRole('button', { name: /Historial de trabajos/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Completado')).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('Completado')).toBeInTheDocument();
     expect(screen.getByText('job-3')).toBeInTheDocument();
   });

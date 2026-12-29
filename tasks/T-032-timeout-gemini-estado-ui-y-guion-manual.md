@@ -82,3 +82,6 @@ cd ..\app-desktop
 npm run typecheck
 npm test -- --run src/state src/api src/features/editor
 ```
+
+## Comentarios
+- **2026-12-29 10:03:** Tener en cuenta para cuando terminemos montar el .exe

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '../../api/client';
@@ -17,6 +17,10 @@ import {
 
 const playerMock = vi.hoisted(() => ({
   seekTo: vi.fn(),
+  pause: vi.fn(),
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+  currentFrame: 0,
   lastProps: null as Record<string, unknown> | null,
 }));
 
@@ -25,7 +29,13 @@ vi.mock('@remotion/player', async () => {
   return {
     Player: React.forwardRef((props: Record<string, unknown>, ref: React.ForwardedRef<unknown>) => {
       playerMock.lastProps = props;
-      React.useImperativeHandle(ref, () => ({ seekTo: playerMock.seekTo }));
+      React.useImperativeHandle(ref, () => ({
+        seekTo: playerMock.seekTo,
+        pause: playerMock.pause,
+        getCurrentFrame: () => playerMock.currentFrame,
+        addEventListener: playerMock.addEventListener,
+        removeEventListener: playerMock.removeEventListener,
+      }));
       return React.createElement('div', {
         'data-testid': 'remotion-player',
         'data-duration': String(props.durationInFrames),
@@ -84,6 +94,10 @@ async function setup(fixture: PreviewFixture) {
 
 beforeEach(() => {
   playerMock.seekTo.mockClear();
+  playerMock.pause.mockClear();
+  playerMock.addEventListener.mockClear();
+  playerMock.removeEventListener.mockClear();
+  playerMock.currentFrame = 0;
   playerMock.lastProps = null;
   vi.stubGlobal('WebSocket', MockWebSocket);
 });
@@ -176,6 +190,54 @@ describe('PreviewPanel — Remotion Player en vivo', () => {
     );
 
     await waitFor(() => expect(playerMock.seekTo).toHaveBeenCalledWith(60));
+  });
+
+  it('expande el Player en un modal manteniendo modo, borrador, audio y fotograma', async () => {
+    const scene1 = makeScene({ id: 'scene-1', order: 0, durationSec: 2 });
+    const scene2 = makeScene({ id: 'scene-2', order: 1, durationSec: 3, narration: 'Original' });
+    const draft = makeScene({ id: 'scene-2', order: 1, durationSec: 3, narration: 'Borrador' });
+    const project = makeProject({ storyboard: makeStoryboard([scene1, scene2]) });
+
+    const user = userEvent.setup();
+    await setup({
+      project,
+      scenes: [scene1, scene2],
+      selectedSceneId: 'scene-2',
+      draftScene: draft,
+    });
+
+    playerMock.currentFrame = 42;
+    playerMock.seekTo.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Expandir' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Vista previa expandida' });
+    const expandedPlayer = within(dialog).getByTestId('remotion-player');
+    expect(expandedPlayer).toHaveAttribute('data-duration', '150');
+    expect(expandedPlayer.parentElement?.className).not.toMatch(/transition-|animate-/);
+    expect(screen.getByText(/Fotograma actual: 42 \/ 150/)).toBeInTheDocument();
+    await waitFor(() => expect(playerMock.seekTo).toHaveBeenCalledWith(42));
+
+    const inputProps = playerMock.lastProps?.inputProps as {
+      storyboard: { scenes: Array<{ narration: string }> };
+      enableAudio: boolean;
+    };
+    expect(inputProps.storyboard.scenes[1].narration).toBe('Borrador');
+    expect(inputProps.enableAudio).toBe(false);
+
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Audio' }));
+    await waitFor(() => {
+      const updated = playerMock.lastProps?.inputProps as { enableAudio: boolean };
+      expect(updated.enableAudio).toBe(true);
+    });
+    expect(screen.getByText(/Audio activado/)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Solo escena actual' }));
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('remotion-player')).toHaveAttribute('data-duration', '90'),
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cerrar' }));
+    expect(screen.queryByRole('dialog', { name: 'Vista previa expandida' })).not.toBeInTheDocument();
   });
 
   it('solo ofrece la pestaña "MP4 Final" cuando existe output_video_path', async () => {

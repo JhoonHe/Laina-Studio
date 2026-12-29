@@ -1,10 +1,34 @@
 import { useState } from 'react';
+import { Modal } from '../../components/Modal';
 import { useStudio } from '../../state/StudioContext';
 import type { Event } from '../../types/event.generated';
 
 export interface EventLogDrawerProps {
   open: boolean;
   onClose: () => void;
+}
+
+type EventFilter = 'all' | 'jobs' | 'errors' | 'heartbeat';
+
+const FILTER_OPTIONS: Array<{ value: EventFilter; label: string }> = [
+  { value: 'all', label: 'Todos' },
+  { value: 'jobs', label: 'Trabajos' },
+  { value: 'errors', label: 'Errores' },
+  { value: 'heartbeat', label: 'Heartbeat' },
+];
+
+function matchesFilter(event: Event, filter: EventFilter): boolean {
+  switch (filter) {
+    case 'jobs':
+      return event.type.startsWith('job.');
+    case 'errors':
+      return event.type === 'job.failed' || Boolean(event.payload?.error_code);
+    case 'heartbeat':
+      return event.type === 'engine.heartbeat';
+    case 'all':
+    default:
+      return true;
+  }
 }
 
 function formatTime(timestamp: string): string {
@@ -27,7 +51,22 @@ function payloadSummary(event: Event): string | null {
 
 function EventRow({ event }: { event: Event }) {
   const [expanded, setExpanded] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
   const summary = payloadSummary(event);
+  const fullJson = JSON.stringify(event, null, 2);
+
+  async function handleCopy() {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullJson);
+        setCopyState('copied');
+      } else {
+        setCopyState('error');
+      }
+    } catch {
+      setCopyState('error');
+    }
+  }
 
   return (
     <li className="rounded-md border border-slate-800 bg-slate-950/60">
@@ -46,9 +85,23 @@ function EventRow({ event }: { event: Event }) {
         {summary ? <span className="mt-1 block text-xs text-slate-500">{summary}</span> : null}
       </button>
       {expanded ? (
-        <pre className="overflow-x-auto border-t border-slate-800 px-3 py-2 text-[10px] text-slate-400">
-          {JSON.stringify(event, null, 2)}
-        </pre>
+        <div className="border-t border-slate-800 px-3 py-2">
+          <div className="mb-2 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              aria-label="Copiar JSON"
+              className="rounded-md border border-slate-600 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
+            >
+              {copyState === 'copied'
+                ? 'Copiado'
+                : copyState === 'error'
+                  ? 'No se pudo copiar'
+                  : 'Copiar JSON'}
+            </button>
+          </div>
+          <pre className="overflow-x-auto text-[10px] text-slate-400">{fullJson}</pre>
+        </div>
       ) : null}
     </li>
   );
@@ -56,40 +109,55 @@ function EventRow({ event }: { event: Event }) {
 
 export function EventLogDrawer({ open, onClose }: EventLogDrawerProps) {
   const { state } = useStudio();
-  const events = [...state.events].reverse();
+  const [filter, setFilter] = useState<EventFilter>('all');
 
   if (!open) return null;
 
+  const events = [...state.events].reverse();
+  const filteredEvents = events.filter((event) => matchesFilter(event, filter));
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60" role="presentation" onClick={onClose}>
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-label="Log de eventos"
-        onClick={(event) => event.stopPropagation()}
-        className="flex h-full w-full max-w-md flex-col border-l border-slate-700 bg-slate-900 shadow-xl"
-      >
-        <header className="flex items-center justify-between border-b border-slate-700 px-4 py-3">
-          <h2 className="text-base font-semibold text-white">Log de eventos</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded px-2 py-1 text-xs font-medium text-slate-300 hover:bg-slate-800"
+    <Modal title="Log de eventos" onClose={onClose} maxWidthClass="max-w-3xl">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor="event-log-filter"
+            className="flex items-center gap-2 text-xs text-slate-300"
           >
-            Cerrar
-          </button>
-        </header>
+            Filtrar por tipo de evento
+            <select
+              id="event-log-filter"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value as EventFilter)}
+              className="rounded-md border border-slate-600 bg-slate-950 px-2 py-1 text-xs text-slate-100"
+            >
+              {FILTER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="text-xs text-slate-400">
+            {filteredEvents.length} de {events.length} eventos
+          </span>
+        </div>
 
         {events.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-slate-400">Aún no hay eventos del motor.</p>
+          <p className="py-4 text-sm text-slate-400">Aún no hay eventos del motor.</p>
+        ) : filteredEvents.length === 0 ? (
+          <p className="py-4 text-sm text-slate-400">No hay eventos para este filtro.</p>
         ) : (
-          <ul className="flex-1 space-y-1.5 overflow-y-auto px-3 py-3" aria-label="Lista de eventos">
-            {events.map((event) => (
+          <ul
+            className="max-h-[60vh] space-y-1.5 overflow-y-auto"
+            aria-label="Lista de eventos"
+          >
+            {filteredEvents.map((event) => (
               <EventRow key={event.event_id} event={event} />
             ))}
           </ul>
         )}
-      </aside>
-    </div>
+      </div>
+    </Modal>
   );
 }

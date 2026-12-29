@@ -116,4 +116,73 @@ describe('EventLogDrawer — log colapsable de eventos /ws/events', () => {
     );
     expect(screen.getByText('Aún no hay eventos del motor.')).toBeInTheDocument();
   });
+
+  it('filtra eventos por trabajos, errores y heartbeat', async () => {
+    const user = userEvent.setup();
+    const events = [
+      makeEvent({ event_id: 'evt-job', seq: 1, type: 'job.progress', message: 'Progreso' }),
+      makeEvent({
+        event_id: 'evt-error',
+        seq: 2,
+        type: 'job.failed',
+        message: 'Falló el render',
+        payload: { error_code: 'OOM_ERROR' },
+      }),
+      makeEvent({
+        event_id: 'evt-heartbeat',
+        seq: 3,
+        type: 'engine.heartbeat',
+        message: 'Latido',
+        job_id: null,
+        phase: null,
+      }),
+    ];
+    render(
+      <StudioProvider>
+        <DrawerHarness events={events} open={true} />
+      </StudioProvider>,
+    );
+
+    const filter = screen.getByLabelText('Filtrar por tipo de evento');
+    expect(screen.getByRole('list', { name: 'Lista de eventos' }).querySelectorAll('li')).toHaveLength(3);
+
+    await user.selectOptions(filter, 'errors');
+    expect(screen.getByRole('list', { name: 'Lista de eventos' }).querySelectorAll('li')).toHaveLength(1);
+    expect(screen.getByText('Falló el render')).toBeInTheDocument();
+
+    await user.selectOptions(filter, 'heartbeat');
+    expect(screen.getByRole('list', { name: 'Lista de eventos' }).querySelectorAll('li')).toHaveLength(1);
+    expect(screen.getByText('Latido')).toBeInTheDocument();
+
+    await user.selectOptions(filter, 'jobs');
+    expect(screen.getByRole('list', { name: 'Lista de eventos' }).querySelectorAll('li')).toHaveLength(2);
+    expect(screen.queryByText('Latido')).not.toBeInTheDocument();
+  });
+
+  it('copia el JSON completo de un evento desde el modal', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const event = makeEvent({
+      type: 'job.failed',
+      message: 'Error de render',
+      payload: { error_code: 'OOM_ERROR', error_message: 'Sin VRAM' },
+    });
+    render(
+      <StudioProvider>
+        <DrawerHarness events={[event]} open={true} />
+      </StudioProvider>,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Log de eventos' });
+    expect(dialog).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Error de render/ }));
+    await user.click(screen.getByRole('button', { name: 'Copiar JSON' }));
+
+    expect(writeText).toHaveBeenCalledWith(JSON.stringify(event, null, 2));
+    expect(screen.getByRole('button', { name: 'Copiar JSON' })).toHaveTextContent('Copiado');
+  });
 });

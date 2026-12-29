@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogResponse, Project } from '../../api/client';
 import { StudioProvider, useStudio } from '../../state/StudioContext';
 import type { Job } from '../../types/job.generated';
+import type { Event } from '../../types/event.generated';
 import type { Scene } from '../../types/storyboard.generated';
 import { ProjectStudioView } from './ProjectStudioView';
 import {
@@ -30,17 +31,29 @@ vi.mock('../../api/bridge', () => ({
   }),
 }));
 
-function ActiveProjectHarness({ project }: { project: Project }) {
+function ActiveProjectHarness({
+  project,
+  events = [],
+}: {
+  project: Project;
+  events?: Event[];
+}) {
   const { state, dispatch } = useStudio();
   useEffect(() => {
     dispatch({ type: 'ACTIVE_PROJECT_SET', project });
   }, [dispatch, project]);
+  useEffect(() => {
+    for (const event of events) {
+      dispatch({ type: 'EVENT_RECEIVED', event });
+    }
+  }, [dispatch, events]);
   return state.activeProject ? <ProjectStudioView /> : null;
 }
 
 interface SetupOptions {
   scenes?: Scene[];
   jobs?: Job[];
+  events?: Event[];
   catalog?: CatalogResponse;
   patchError?: { status: number; body: unknown } | null;
   scriptImportError?: { status: number; body: unknown } | null;
@@ -63,7 +76,7 @@ async function setupStudio(options: SetupOptions = {}) {
   const user = userEvent.setup();
   render(
     <StudioProvider>
-      <ActiveProjectHarness project={project} />
+      <ActiveProjectHarness project={project} events={options.events} />
     </StudioProvider>,
   );
   return { router, project, user };
@@ -312,6 +325,76 @@ describe('ProjectStudioView — editor de guion, escenas y catálogo', () => {
     expect(screen.getByRole('button', { name: 'Render (render)' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Flujo completo (full_pipeline)' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Regenerar escena' })).toBeDisabled();
+  });
+
+  it('refleja en los botones de fase el % en vivo, el estado pendiente y el error reciente', async () => {
+    const scene = makeScene({ id: 'scene-1', order: 0 });
+    const runningTts = makeJob({
+      id: 'job-tts',
+      type: 'tts',
+      status: 'running',
+      phase: 'tts',
+      progress: 0.2,
+    });
+    const pendingScript = makeJob({
+      id: 'job-script',
+      type: 'script',
+      status: 'pending',
+      phase: 'queued',
+      progress: 0,
+    });
+    const failedRender = makeJob({
+      id: 'job-render',
+      type: 'render',
+      status: 'failed',
+      phase: 'render',
+      progress: 1,
+      error: {
+        code: 'OOM_ERROR',
+        message: 'Sin VRAM',
+        phase: 'render',
+        retriable: true,
+      },
+    });
+    const progressEvent: Event = {
+      schema_version: '1.0.0',
+      event_id: 'evt-tts-progress',
+      seq: 1,
+      timestamp: '2026-12-28T10:00:00.000Z',
+      type: 'job.progress',
+      message: 'Sintetizando voz',
+      job_id: 'job-tts',
+      project_id: 'proj-1',
+      phase: 'tts',
+      progress: 0.6,
+      scene_id: 'scene-1',
+      payload: null,
+    };
+
+    await setupStudio({
+      scenes: [scene],
+      jobs: [runningTts, pendingScript, failedRender],
+      events: [progressEvent],
+    });
+
+    const ttsButton = await screen.findByRole('button', { name: 'Voz (tts)' });
+    await waitFor(() => expect(ttsButton).toHaveAttribute('data-state', 'running'));
+    expect(ttsButton).toHaveAttribute('data-progress', '60');
+    expect(ttsButton).toHaveTextContent('60%');
+
+    const scriptButton = screen.getByRole('button', { name: 'Guion (script)' });
+    expect(scriptButton).toHaveAttribute('data-state', 'pending');
+    expect(scriptButton).toHaveTextContent('En cola');
+
+    const renderButton = screen.getByRole('button', { name: 'Render (render)' });
+    expect(renderButton).toHaveAttribute('data-state', 'error');
+    expect(renderButton).toHaveTextContent('Error');
+    expect(renderButton).toHaveAttribute('title', expect.stringContaining('OOM_ERROR'));
+
+    const transcribeButton = screen.getByRole('button', {
+      name: 'Transcribir (transcribe)',
+    });
+    expect(transcribeButton).toHaveAttribute('data-state', 'idle');
   });
 
   it('edita guion y composición en borrador en vivo y persiste solo la escena seleccionada con PATCH', async () => {

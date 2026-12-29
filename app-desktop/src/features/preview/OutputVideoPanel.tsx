@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { Project } from '../../api/client';
 import { isTauri } from '../../api/bridge';
 import { ErrorBanner } from '../../components/ErrorBanner';
+import { Modal } from '../../components/Modal';
 import { useStudio } from '../../state/StudioContext';
 
 export interface OutputVideoPanelProps {
@@ -17,6 +18,10 @@ export interface OutputVideoPanelProps {
 export function OutputVideoPanel({ project }: OutputVideoPanelProps) {
   const { client } = useStudio();
   const [revealError, setRevealError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const inlineVideoRef = useRef<HTMLVideoElement>(null);
+  const expandedVideoRef = useRef<HTMLVideoElement>(null);
+  const lastTimeRef = useRef(0);
 
   const outputPath = project.output_video_path;
   const mediaUrl = outputPath
@@ -34,6 +39,29 @@ export function OutputVideoPanel({ project }: OutputVideoPanelProps) {
     } catch (error) {
       setRevealError(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  function restoreTime(video: HTMLVideoElement | null) {
+    if (!video) return;
+    if (lastTimeRef.current > 0 && Number.isFinite(lastTimeRef.current)) {
+      try {
+        video.currentTime = lastTimeRef.current;
+      } catch {
+        // Ignora errores de seek en navegadores que aún no tienen metadatos.
+      }
+    }
+  }
+
+  function handleExpand() {
+    const video = inlineVideoRef.current;
+    if (video) lastTimeRef.current = video.currentTime;
+    setExpanded(true);
+  }
+
+  function handleCollapse() {
+    const video = expandedVideoRef.current;
+    if (video) lastTimeRef.current = video.currentTime;
+    setExpanded(false);
   }
 
   if (!outputPath) {
@@ -55,14 +83,50 @@ export function OutputVideoPanel({ project }: OutputVideoPanelProps) {
       ) : null}
 
       {client ? (
-        <video
-          controls
-          src={mediaUrl}
-          className="w-full rounded-lg border border-slate-700 bg-black"
-          data-testid="output-video"
-        >
-          Tu navegador no soporta la reproducción de video.
-        </video>
+        expanded ? (
+          <Modal title="MP4 Final ampliado" onClose={handleCollapse} maxWidthClass="max-w-5xl">
+            {/* Contenedor aislado: sin transiciones ni animaciones heredables. */}
+            <div className="overflow-hidden rounded-lg border border-slate-700 bg-black">
+              <video
+                ref={expandedVideoRef}
+                controls
+                src={mediaUrl}
+                onLoadedMetadata={(event) => restoreTime(event.currentTarget)}
+                onTimeUpdate={(event) => {
+                  lastTimeRef.current = event.currentTarget.currentTime;
+                }}
+                className="w-full bg-black"
+                data-testid="output-video"
+              >
+                Tu navegador no soporta la reproducción de video.
+              </video>
+            </div>
+          </Modal>
+        ) : (
+          <>
+            <video
+              ref={inlineVideoRef}
+              controls
+              src={mediaUrl}
+              onLoadedMetadata={(event) => restoreTime(event.currentTarget)}
+              onTimeUpdate={(event) => {
+                lastTimeRef.current = event.currentTarget.currentTime;
+              }}
+              className="w-full rounded-lg border border-slate-700 bg-black"
+              data-testid="output-video"
+            >
+              Tu navegador no soporta la reproducción de video.
+            </video>
+
+            <button
+              type="button"
+              onClick={handleExpand}
+              className="w-full rounded-md border border-slate-600 px-3 py-1.5 text-sm font-medium text-slate-100 hover:bg-slate-800"
+            >
+              Expandir
+            </button>
+          </>
+        )
       ) : (
         <p className="text-xs text-slate-400">
           Conectando con el motor local para reproducir el MP4…

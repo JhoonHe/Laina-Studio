@@ -213,6 +213,8 @@ export function ProjectStudioView({ preview, jobQueue }: ProjectStudioViewProps 
             draftSceneId={draftSceneId}
             catalog={state.catalog}
             activeJob={activeJob}
+            jobs={state.jobs}
+            jobProgressById={state.jobProgressById}
             onSelectScene={handleSelectScene}
             onGenerateScript={handleGenerateScript}
             onImportScript={handleImportScript}

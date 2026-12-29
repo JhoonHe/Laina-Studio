@@ -1,7 +1,7 @@
 ---
 id: T-033
 titulo: "UI/UX del estudio: progreso en botones por fase, logs en modal y vista previa expandible"
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-28
 ---
