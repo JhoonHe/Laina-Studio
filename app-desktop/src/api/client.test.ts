@@ -92,6 +92,18 @@ describe('StudioApiClient', () => {
       path: '/projects/p1',
     },
     {
+      name: 'uploadProjectCover',
+      call: (c) => c.uploadProjectCover('p1', new Blob(['png'], { type: 'image/png' })),
+      method: 'POST',
+      path: '/projects/p1/cover',
+    },
+    {
+      name: 'deleteProjectCover',
+      call: (c) => c.deleteProjectCover('p1'),
+      method: 'DELETE',
+      path: '/projects/p1/cover',
+    },
+    {
       name: 'generateProjectScript',
       call: (c) => c.generateProjectScript('p1'),
       method: 'POST',
@@ -220,6 +232,32 @@ describe('StudioApiClient', () => {
     expect(apiError.status).toBe(500);
     expect(apiError.code).toBe('HTTP_ERROR');
     expect(apiError.message).toBe('fallo interno');
+  });
+
+  it('uploadProjectCover envía la imagen con su Content-Type y Bearer', async () => {
+    const fetchMock = stubFetch({ status: 200, body: {} });
+    const client = createClient();
+    const image = new Blob(['png-bytes'], { type: 'image/png' });
+    await client.uploadProjectCover('p1', image);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${BASE_URL}/projects/p1/cover`);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe(image);
+    const headers = init?.headers as Headers;
+    expect(headers.get('Authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(headers.get('Content-Type')).toBe('image/png');
+  });
+
+  it('buildMediaUrl sirve también la portada relativa del workspace', () => {
+    const client = createClient();
+    const url = client.buildMediaUrl('p1', 'cover.png');
+
+    expect(url).toBe(
+      `${BASE_URL}/projects/p1/media?path=${encodeURIComponent(
+        'cover.png',
+      )}&token=${encodeURIComponent(TOKEN)}`,
+    );
   });
 
   it('buildMediaUrl codifica path y token', () => {

@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { initialStudioState, MAX_EVENTS, studioReducer } from './studioReducer';
+import type { Project } from '../api/client';
 import type { Event, EventType } from '../types/event.generated';
 import type { Job } from '../types/job.generated';
+
+function makeProject(overrides: Partial<Project> & { id: string }): Project {
+  return {
+    schema_version: '1.0.0',
+    title: 'Proyecto',
+    topic: 'Tema',
+    status: 'draft',
+    storyboard: null,
+    output_video_path: null,
+    cover_image_path: null,
+    created_at: '2026-12-26T00:00:00Z',
+    updated_at: '2026-12-26T00:00:00Z',
+    ...overrides,
+  };
+}
 
 function makeEvent(overrides: Partial<Event> & { type: Event['type']; seq: number }): Event {
   return {
@@ -267,6 +283,60 @@ describe('studioReducer', () => {
     expect(state.selectedSceneId).toBe('s3');
 
     state = studioReducer(state, { type: 'ACTIVE_PROJECT_SET', project: null });
+    expect(state.activeProject).toBeNull();
+  });
+
+  it('ACTIVE_PROJECT_SET sincroniza projects y activeProject con la misma entidad', () => {
+    const draft = makeProject({ id: 'p1', title: 'Original', status: 'draft' });
+    let state = studioReducer(initialStudioState, {
+      type: 'PROJECTS_SET',
+      projects: [draft, makeProject({ id: 'p2', title: 'Otro' })],
+    });
+    const updated = makeProject({
+      id: 'p1',
+      title: 'Actualizado',
+      status: 'ready',
+      updated_at: '2026-12-26T01:00:00Z',
+      output_video_path: 'output/video.mp4',
+    });
+    state = studioReducer(state, { type: 'ACTIVE_PROJECT_SET', project: updated });
+
+    expect(state.activeProject).toBe(updated);
+    expect(state.projects.find((project) => project.id === 'p1')).toBe(updated);
+    expect(state.projects.find((project) => project.id === 'p1')).toEqual(state.activeProject);
+  });
+
+  it('PROJECTS_SET y PROJECT_UPSERT mantienen el proyecto activo sincronizado', () => {
+    const active = makeProject({ id: 'p1', title: 'Activo', status: 'draft' });
+    let state = studioReducer(initialStudioState, {
+      type: 'PROJECTS_SET',
+      projects: [active],
+    });
+    state = studioReducer(state, { type: 'ACTIVE_PROJECT_SET', project: active });
+
+    const fromRefresh = makeProject({ id: 'p1', title: 'Refrescado', status: 'done' });
+    state = studioReducer(state, {
+      type: 'PROJECTS_SET',
+      projects: [fromRefresh],
+    });
+    expect(state.activeProject).toEqual(fromRefresh);
+    expect(state.activeProject).toBe(state.projects[0]);
+
+    const upserted = makeProject({
+      id: 'p1',
+      title: 'Upsert',
+      status: 'rendering',
+      cover_image_path: 'cover.png',
+    });
+    state = studioReducer(state, { type: 'PROJECT_UPSERT', project: upserted });
+    expect(state.activeProject).toBe(upserted);
+    expect(state.projects).toHaveLength(1);
+    expect(state.projects[0]).toBe(upserted);
+
+    state = studioReducer(state, {
+      type: 'PROJECTS_SET',
+      projects: [makeProject({ id: 'p2', title: 'Nuevo' })],
+    });
     expect(state.activeProject).toBeNull();
   });
 

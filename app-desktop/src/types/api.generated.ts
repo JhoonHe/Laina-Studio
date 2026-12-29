@@ -138,6 +138,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sube o reemplaza la imagen de portada local del proyecto
+         * @description Valida el tipo real de la imagen (PNG, JPEG o WebP) y un tamaño máximo de 5 MB, la persiste de forma atómica como `cover.<ext>` en el workspace del proyecto y actualiza `cover_image_path` en SQLite. No usa el nombre de archivo del cliente, por lo que no admite path traversal.
+         */
+        post: operations["uploadProjectCover"];
+        /**
+         * Elimina la imagen de portada local del proyecto
+         * @description Elimina `cover.*` del workspace del proyecto y deja `cover_image_path` en `null`. Es idempotente si no había portada.
+         */
+        delete: operations["deleteProjectCover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/media": {
         parameters: {
             query?: never;
@@ -148,8 +174,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Transmite un archivo WAV o MP4 del workspace del proyecto con soporte Range
-         * @description Devuelve el contenido de un archivo relativo al workspace del proyecto, restringido estrictamente a los directorios `audio/` y `output/` y a las extensiones `.wav` (`audio/wav`) y `.mp4` (`video/mp4`). Admite autenticación por `Authorization: Bearer` o query parameter `token` (igual que `/ws/events`) para elementos `<Audio>` y `<video>` que no pueden fijar cabeceras. Soporta `Range` con `206 Partial Content`.
+         * Transmite un archivo WAV, MP4 o portada del workspace del proyecto con soporte Range
+         * @description Devuelve el contenido de un archivo relativo al workspace del proyecto: dentro de los directorios `audio/` y `output/` se admiten `.wav` (`audio/wav`) y `.mp4` (`video/mp4`); en la raíz del workspace se admite exclusivamente la portada `cover.png`, `cover.jpg` o `cover.webp` (`image/png`, `image/jpeg`, `image/webp`). Admite autenticación por `Authorization: Bearer` o query parameter `token` (igual que `/ws/events`) para elementos `<Audio>`, `<video>` y `<img>` que no pueden fijar cabeceras. Soporta `Range` con `206 Partial Content`.
          */
         get: operations["getProjectMedia"];
         put?: never;
@@ -386,6 +412,8 @@ export interface components {
             storyboard: components["schemas"]["storyboard.schema"] | null;
             /** @default null */
             output_video_path: string | null;
+            /** @description Ruta relativa de la portada local dentro del workspace (`cover.png`, `cover.jpg` o `cover.webp`), o `null` si usa portada automática. */
+            cover_image_path?: string | null;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -1440,10 +1468,65 @@ export interface operations {
             422: components["responses"]["ValidationError"];
         };
     };
+    uploadProjectCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/png": string;
+                "image/jpeg": string;
+                "image/webp": string;
+            };
+        };
+        responses: {
+            /** @description Proyecto con la portada actualizada */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteProjectCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Proyecto sin imagen de portada */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getProjectMedia: {
         parameters: {
             query: {
-                /** @description Ruta relativa dentro de `audio/` u `output/` (p. ej. `audio/scene-01-<hash>.wav` o `output/video.mp4`). */
+                /** @description Ruta relativa dentro de `audio/` u `output/`, o `cover.png`/`cover.jpg`/`cover.webp` en la raíz (p. ej. `audio/scene-01-<hash>.wav`, `output/video.mp4` o `cover.png`). */
                 path: string;
                 /** @description Token de sesión (alternativa a Authorization Bearer para etiquetas multimedia). */
                 token?: string;
@@ -1468,6 +1551,9 @@ export interface operations {
                 content: {
                     "audio/wav": string;
                     "video/mp4": string;
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/webp": string;
                 };
             };
             /** @description Contenido parcial del archivo solicitado (Range) */
@@ -1482,6 +1568,9 @@ export interface operations {
                 content: {
                     "audio/wav": string;
                     "video/mp4": string;
+                    "image/png": string;
+                    "image/jpeg": string;
+                    "image/webp": string;
                 };
             };
             400: components["responses"]["BadRequest"];

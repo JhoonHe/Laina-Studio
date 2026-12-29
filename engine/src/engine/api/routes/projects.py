@@ -24,9 +24,23 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, Request, Response
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
+from starlette.responses import FileResponse
 
-from engine.api.auth import require_session_token
+from engine.api.auth import (
+    require_session_token,
+    unauthorized_payload,
+    verify_ws_token,
+)
 from engine.api.errors import APIError
 from engine.api.routes.catalog import resolve_catalog_path
 from engine.api.routes.events import get_event_bus
@@ -51,6 +65,20 @@ from engine.db.repositories import JobRepository, ProjectRepository
 router = APIRouter(tags=["Projects"])
 
 STORYBOARD_FILENAME = "storyboard.json"
+MAX_COVER_BYTES = 5 * 1024 * 1024
+COVER_EXTENSIONS: dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+}
+COVER_FILENAMES: tuple[str, ...] = tuple(
+    f"cover{extension}" for extension in COVER_EXTENSIONS.values()
+)
+COVER_MEDIA_TYPES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".webp": "image/webp",
+}
 
 
 # -- Dependencias y helpers compartidos -------------------------------------
@@ -184,6 +212,7 @@ def project_to_dto(project: ProjectORM) -> Project:
         status=project.status,  # type: ignore[arg-type]
         storyboard=project.storyboard(),
         output_video_path=project.output_video_path,
+        cover_image_path=project.cover_image_path,
         created_at=project.created_at,
         updated_at=project.updated_at,
     )
@@ -640,7 +669,214 @@ async def generate_project_script(
     return job.to_pydantic()
 
 
+# -- Portada local del proyecto ---------------------------------------------
+
+
+def detect_cover_media_type(data: bytes) -> str | None:
+    """Detecta el tipo real de imagen por firma binaria (PNG, JPEG o WebP)."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if (
+        len(data) >= 12
+        and data[:4] == b"RIFF"
+        and data[8:12] == b"WEBP"
+    ):
+        return "image/webp"
+    return None
+
+
+def remove_cover_files(workspace: Path) -> None:
+    """Elimina únicamente los archivos de portada permitidos en el workspace."""
+    for filename in COVER_FILENAMES:
+        with suppress(OSError):
+            (workspace / filename).unlink(missing_ok=True)
+
+
+@router.post("/projects/{project_id}/cover", response_model=Project)
+async def upload_project_cover(
+    project_id: str,
+    request: Request,
+    _token: str = Depends(require_session_token),
+) -> Project:
+    """Valida y persiste localmente la portada del proyecto como ``cover.<ext>``."""
+    repo = get_project_repo(request)
+    require_project(repo, project_id)
+
+    raw_content_type = request.headers.get("content-type", "")
+    declared_type = raw_content_type.split(";", 1)[0].strip().lower()
+    if declared_type not in COVER_EXTENSIONS:
+        raise APIError(
+            400,
+            "BAD_REQUEST",
+            "Tipo de portada no admitido; usa PNG, JPEG o WebP.",
+            declared_type or None,
+        )
+
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > MAX_COVER_BYTES:
+                raise APIError(
+                    400,
+                    "BAD_REQUEST",
+                    "La portada no puede superar 5 MB.",
+                    f"content_length={content_length}",
+                )
+        except ValueError:
+            pass
+
+    data = await request.body()
+    if not data:
+        raise APIError(
+            400,
+            "BAD_REQUEST",
+            "La imagen de portada está vacía.",
+        )
+    if len(data) > MAX_COVER_BYTES:
+        raise APIError(
+            400,
+            "BAD_REQUEST",
+            "La portada no puede superar 5 MB.",
+            f"size={len(data)}",
+        )
+
+    detected_type = detect_cover_media_type(data)
+    if detected_type is None or detected_type != declared_type:
+        raise APIError(
+            400,
+            "BAD_REQUEST",
+            "El contenido de la portada no coincide con una imagen PNG, JPEG o WebP válida.",
+            f"declared={declared_type}; detected={detected_type or 'unknown'}",
+        )
+
+    workspace = project_workspace(request, project_id)
+    workspace.mkdir(parents=True, exist_ok=True)
+    filename = f"cover{COVER_EXTENSIONS[detected_type]}"  # nunca usa nombres del cliente
+    target = workspace / filename
+    fd, tmp_name = tempfile.mkstemp(prefix="cover.", suffix=".tmp", dir=str(workspace))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            with suppress(OSError):
+                os.fsync(handle.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+    for other in COVER_FILENAMES:
+        if other != filename:
+            with suppress(OSError):
+                (workspace / other).unlink(missing_ok=True)
+
+    updated = repo.update(project_id, cover_image_path=filename)
+    if updated is None:
+        raise _not_found_project(project_id)
+    return project_to_dto(updated)
+
+
+@router.delete("/projects/{project_id}/cover", response_model=Project)
+async def delete_project_cover(
+    project_id: str,
+    request: Request,
+    _token: str = Depends(require_session_token),
+) -> Project:
+    """Elimina la portada local del proyecto y limpia ``cover_image_path``."""
+    repo = get_project_repo(request)
+    require_project(repo, project_id)
+    workspace = project_workspace(request, project_id)
+    remove_cover_files(workspace)
+    updated = repo.update(project_id, cover_image_path=None)
+    if updated is None:
+        raise _not_found_project(project_id)
+    return project_to_dto(updated)
+
+
+@router.get("/projects/{project_id}/media", response_class=FileResponse)
+async def get_project_media_with_cover(
+    project_id: str,
+    request: Request,
+    path: str | None = Query(default=None),
+    token: str | None = Query(default=None),
+) -> FileResponse:
+    """Sirve WAV/MP4 y la portada ``cover.*`` del workspace con soporte Range.
+
+    Reutiliza las garantías de contención de ``engine.api.routes.media`` y
+    añade exclusivamente la portada en la raíz del workspace.
+    """
+    from engine.api.routes.media import (
+        normalize_media_path,
+        resolve_media_file,
+    )
+
+    authorization = request.headers.get("authorization")
+    if not verify_ws_token(token, authorization, app=request.app):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=unauthorized_payload(),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    repo = get_project_repo(request)
+    require_project(repo, project_id)
+    workspace = project_workspace(request, project_id)
+
+    parts = normalize_media_path(path)
+    if len(parts) == 1 and parts[0] in COVER_FILENAMES:
+        candidate = workspace / parts[0]
+        try:
+            resolved_workspace = workspace.resolve()
+            resolved_candidate = candidate.resolve()
+        except OSError as exc:
+            raise APIError(
+                400,
+                "BAD_REQUEST",
+                "No se pudo resolver la ruta de la portada solicitada.",
+                str(exc),
+            ) from exc
+        if resolved_candidate.parent != resolved_workspace:
+            raise APIError(
+                400,
+                "BAD_REQUEST",
+                "La portada solicitada queda fuera del workspace permitido.",
+                "/".join(parts),
+            )
+        suffix = resolved_candidate.suffix.lower()
+        if suffix not in COVER_MEDIA_TYPES:
+            raise APIError(
+                400,
+                "BAD_REQUEST",
+                "Extensión de portada no permitida.",
+                suffix or parts[0],
+            )
+        if not resolved_candidate.is_file():
+            raise APIError(
+                404,
+                "NOT_FOUND",
+                "Archivo de medio no encontrado.",
+                "/".join(parts),
+            )
+        return FileResponse(resolved_candidate, media_type=COVER_MEDIA_TYPES[suffix])
+
+    resolved_file, media_type = resolve_media_file(workspace, parts)
+    return FileResponse(resolved_file, media_type=media_type)
+
+
 __all__ = [
+    "COVER_EXTENSIONS",
+    "COVER_FILENAMES",
+    "COVER_MEDIA_TYPES",
+    "MAX_COVER_BYTES",
+    "delete_project_cover",
+    "detect_cover_media_type",
+    "get_project_media_with_cover",
+    "remove_cover_files",
+    "upload_project_cover",
     "STORYBOARD_FILENAME",
     "catalog_file_path",
     "create_project",

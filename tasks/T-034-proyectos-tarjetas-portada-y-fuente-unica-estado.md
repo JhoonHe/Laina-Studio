@@ -1,7 +1,7 @@
 ---
 id: T-034
 titulo: "Proyectos: tarjetas con imagen de portada y fuente única de estado"
-estado: pendiente
+estado: hecha
 prioridad: alta
 creada: 2026-12-28
 ---

@@ -64,6 +64,7 @@ class ProjectORM(Base):
     config_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     storyboard_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     output_video_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(Text, nullable=False)
 

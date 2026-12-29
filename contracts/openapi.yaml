@@ -242,18 +242,80 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /projects/{project_id}/cover:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [Projects]
+      summary: Sube o reemplaza la imagen de portada local del proyecto
+      description: >
+        Valida el tipo real de la imagen (PNG, JPEG o WebP) y un tamaño máximo
+        de 5 MB, la persiste de forma atómica como `cover.<ext>` en el
+        workspace del proyecto y actualiza `cover_image_path` en SQLite. No
+        usa el nombre de archivo del cliente, por lo que no admite path
+        traversal.
+      operationId: uploadProjectCover
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Proyecto con la portada actualizada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Projects]
+      summary: Elimina la imagen de portada local del proyecto
+      description: >
+        Elimina `cover.*` del workspace del proyecto y deja
+        `cover_image_path` en `null`. Es idempotente si no había portada.
+      operationId: deleteProjectCover
+      responses:
+        "200":
+          description: Proyecto sin imagen de portada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /projects/{project_id}/media:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
     get:
       tags: [Projects]
-      summary: Transmite un archivo WAV o MP4 del workspace del proyecto con soporte Range
+      summary: Transmite un archivo WAV, MP4 o portada del workspace del proyecto con soporte Range
       description: >
-        Devuelve el contenido de un archivo relativo al workspace del proyecto,
-        restringido estrictamente a los directorios `audio/` y `output/` y a las
-        extensiones `.wav` (`audio/wav`) y `.mp4` (`video/mp4`). Admite
-        autenticación por `Authorization: Bearer` o query parameter `token`
-        (igual que `/ws/events`) para elementos `<Audio>` y `<video>` que no
+        Devuelve el contenido de un archivo relativo al workspace del proyecto:
+        dentro de los directorios `audio/` y `output/` se admiten `.wav`
+        (`audio/wav`) y `.mp4` (`video/mp4`); en la raíz del workspace se admite
+        exclusivamente la portada `cover.png`, `cover.jpg` o `cover.webp`
+        (`image/png`, `image/jpeg`, `image/webp`). Admite autenticación por
+        `Authorization: Bearer` o query parameter `token` (igual que
+        `/ws/events`) para elementos `<Audio>`, `<video>` y `<img>` que no
         pueden fijar cabeceras. Soporta `Range` con `206 Partial Content`.
       operationId: getProjectMedia
       security:
@@ -263,7 +325,7 @@ paths:
         - name: path
           in: query
           required: true
-          description: Ruta relativa dentro de `audio/` u `output/` (p. ej. `audio/scene-01-<hash>.wav` o `output/video.mp4`).
+          description: Ruta relativa dentro de `audio/` u `output/`, o `cover.png`/`cover.jpg`/`cover.webp` en la raíz (p. ej. `audio/scene-01-<hash>.wav`, `output/video.mp4` o `cover.png`).
           schema:
             type: string
             minLength: 1
@@ -294,6 +356,18 @@ paths:
               schema:
                 type: string
                 format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
         "206":
           description: Contenido parcial del archivo solicitado (Range)
           headers:
@@ -311,6 +385,18 @@ paths:
                 type: string
                 format: binary
             video/mp4:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/webp:
               schema:
                 type: string
                 format: binary
@@ -764,6 +850,9 @@ components:
         output_video_path:
           type: [string, "null"]
           default: null
+        cover_image_path:
+          type: [string, "null"]
+          description: Ruta relativa de la portada local dentro del workspace (`cover.png`, `cover.jpg` o `cover.webp`), o `null` si usa portada automática.
         created_at:
           type: string
           format: date-time

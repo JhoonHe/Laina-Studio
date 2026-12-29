@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import type { CatalogResponse, HealthResponse, Project } from './api/client';
+import { makeScene, makeStoryboard } from './features/editor/testFixtures';
 
 const hoisted = vi.hoisted(() => ({
   tauri: false,
@@ -30,13 +31,16 @@ class MockWebSocket {
   static readonly OPEN = 1;
   static readonly CLOSING = 2;
   static readonly CLOSED = 3;
+  static instances: MockWebSocket[] = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   readyState = MockWebSocket.CONNECTING;
 
-  constructor(public readonly url: string) {}
+  constructor(public readonly url: string) {
+    MockWebSocket.instances.push(this);
+  }
 
   close(): void {
     this.readyState = MockWebSocket.CLOSED;
@@ -97,6 +101,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     status: 'draft',
     storyboard: null,
     output_video_path: null,
+    cover_image_path: null,
     created_at: '2026-12-26T10:00:00.000Z',
     updated_at: '2026-12-26T10:00:00.000Z',
     ...overrides,
@@ -144,6 +149,45 @@ function installFetchMock(state: MockRouterState) {
       router.projects = [...router.projects, created];
       return jsonResponse(201, created);
     }
+    const coverMatch = /^\/projects\/([^/]+)\/cover$/.exec(path);
+    if (coverMatch) {
+      const projectId = decodeURIComponent(coverMatch[1]);
+      const existing = router.projects.find((p) => p.id === projectId);
+      if (!existing) {
+        return jsonResponse(404, {
+          schema_version: '1.0.0',
+          code: 'NOT_FOUND',
+          message: 'Proyecto no encontrado',
+          details: null,
+        });
+      }
+      if (method === 'POST') {
+        const contentType =
+          new Headers(init?.headers).get('Content-Type') ?? 'application/octet-stream';
+        const ext =
+          contentType === 'image/jpeg'
+            ? 'cover.jpg'
+            : contentType === 'image/webp'
+              ? 'cover.webp'
+              : 'cover.png';
+        const updated: Project = {
+          ...existing,
+          cover_image_path: ext,
+          updated_at: '2026-12-26T13:00:00.000Z',
+        };
+        router.projects = router.projects.map((p) => (p.id === projectId ? updated : p));
+        return jsonResponse(200, updated);
+      }
+      if (method === 'DELETE') {
+        const updated: Project = {
+          ...existing,
+          cover_image_path: null,
+          updated_at: '2026-12-26T13:05:00.000Z',
+        };
+        router.projects = router.projects.map((p) => (p.id === projectId ? updated : p));
+        return jsonResponse(200, updated);
+      }
+    }
     const singleMatch = /^\/projects\/([^/]+)$/.exec(path);
     if (singleMatch) {
       const projectId = decodeURIComponent(singleMatch[1]);
@@ -155,6 +199,9 @@ function installFetchMock(state: MockRouterState) {
           message: 'Proyecto no encontrado',
           details: null,
         });
+      }
+      if (method === 'GET') {
+        return jsonResponse(200, existing);
       }
       if (method === 'PATCH') {
         const updated: Project = {
@@ -210,6 +257,7 @@ function installFetchMock(state: MockRouterState) {
 beforeEach(() => {
   hoisted.tauri = false;
   hoisted.invokeMock.mockReset();
+  MockWebSocket.instances = [];
   installFetchMock({
     projects: [makeProject()],
     deleteConflict: false,
@@ -359,6 +407,140 @@ describe('App — shell, proyectos y diagnóstico', () => {
       expect(screen.queryByText('Proyecto inicial')).not.toBeInTheDocument();
     });
     expect(screen.getByText(/Aún no hay proyectos/)).toBeInTheDocument();
+  });
+
+  it('muestra portada automática por Style Pack y primera escena, y permite subir/eliminar portada', async () => {
+    router.projects = [
+      makeProject({
+        storyboard: makeStoryboard(
+          [makeScene({ onScreenText: 'Idea clave de la primera escena' })],
+          { stylePack: 'neobrutalism' },
+        ) as unknown as Project['storyboard'],
+      }),
+    ];
+    const user = await renderApp();
+
+    const autoCover = screen.getByTestId('project-cover-auto-proj-1');
+    expect(autoCover).toHaveAttribute('data-style-pack', 'neobrutalism');
+    expect(within(autoCover).getByText('Idea clave de la primera escena')).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText(
+      'Seleccionar imagen de portada para Proyecto inicial',
+    );
+    await user.upload(
+      fileInput,
+      new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'foto.png', { type: 'image/png' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('project-cover-image-proj-1')).toBeInTheDocument();
+    });
+    const image = screen.getByTestId('project-cover-image-proj-1') as HTMLImageElement;
+    expect(image.src).toContain('/projects/proj-1/media?path=cover.png&token=');
+    expect(screen.getByRole('button', { name: 'Eliminar portada' })).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          new URL(String(input)).pathname === '/projects/proj-1/cover' &&
+          (init?.method ?? 'GET').toUpperCase() === 'POST',
+      ),
+    ).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Eliminar portada' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('project-cover-auto-proj-1')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('project-cover-image-proj-1')).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          new URL(String(input)).pathname === '/projects/proj-1/cover' &&
+          (init?.method ?? 'GET').toUpperCase() === 'DELETE',
+      ),
+    ).toBe(true);
+  });
+
+  it('rechaza en la UI portadas con tipo o tamaño no válidos sin llamar a la API', async () => {
+    await renderApp();
+    const fileInput = screen.getByLabelText(
+      'Seleccionar imagen de portada para Proyecto inicial',
+    );
+    const beforeCalls = fetchMock.mock.calls.length;
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(['texto'], 'portada.txt', { type: 'text/plain' })],
+      },
+    });
+    expect(
+      await screen.findByText('Formato no admitido. Usa una imagen PNG, JPEG o WebP.'),
+    ).toBeInTheDocument();
+    expect(fetchMock.mock.calls.length).toBe(beforeCalls);
+
+    fireEvent.change(fileInput, {
+      target: {
+        files: [
+          new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'grande.png', {
+            type: 'image/png',
+          }),
+        ],
+      },
+    });
+    expect(await screen.findByText('La portada no puede superar 5 MB.')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.length).toBe(beforeCalls);
+  });
+
+  it('mantiene TopBar y la tarjeta del proyecto activo con el mismo estado tras refrescos y eventos WS', async () => {
+    const user = await renderApp();
+    await user.click(screen.getByRole('button', { name: 'Abrir estudio' }));
+    const header = screen
+      .getByRole('heading', { level: 1, name: 'Laina Studio' })
+      .closest('header');
+    if (!header) throw new Error('No se encontró la barra superior');
+    expect(within(header).getByText('Proyecto inicial')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(MockWebSocket.instances.length).toBeGreaterThan(0);
+    });
+
+    router.projects = [
+      makeProject({
+        title: 'Proyecto sincronizado',
+        status: 'done',
+        updated_at: '2026-12-26T14:00:00.000Z',
+        output_video_path: 'output/video.mp4',
+      }),
+    ];
+    const socket = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    socket.onmessage?.(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          schema_version: '1.0.0',
+          seq: 1,
+          event_id: 'evt-completed',
+          type: 'job.completed',
+          timestamp: '2026-12-26T14:00:00Z',
+          message: 'Trabajo completado',
+          job_id: 'job-1',
+          project_id: 'proj-1',
+          phase: 'completed',
+          progress: 1,
+          scene_id: null,
+          payload: null,
+        }),
+      }),
+    );
+
+    await waitFor(() => {
+      expect(within(header).getByText('Proyecto sincronizado')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Proyectos' }));
+    const card = screen.getByTestId('project-card-proj-1');
+    expect(within(card).getByText('Proyecto sincronizado')).toBeInTheDocument();
+    expect(within(card).getByText('Completado')).toBeInTheDocument();
+    expect(within(header).getByText('Proyecto sincronizado')).toBeInTheDocument();
+    expect(within(header).getByText('Completado')).toBeInTheDocument();
+    expect(screen.getAllByText('Completado')).toHaveLength(2);
   });
 
   it('muestra el diagnóstico en vivo de /health con GPU y las 6 dependencias', async () => {

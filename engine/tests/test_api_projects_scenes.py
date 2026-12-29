@@ -545,6 +545,172 @@ def test_delete_project_conflict_with_active_job_and_cascade(tmp_path: Path) -> 
         assert not workspace.exists()
 
 
+# -- Portada local del proyecto -------------------------------------------
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"portada-png"
+JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"portada-jpeg"
+WEBP_BYTES = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"portada-webp"
+
+
+def test_project_cover_upload_serve_replace_and_delete(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    with TestClient(app) as client:
+        created = create_project(client)
+        project_id = created["id"]
+        assert created["cover_image_path"] is None
+        workspace = workspace_dir(app, project_id)
+        assert list(workspace.glob("cover.*")) == []
+
+        uploaded = client.post(
+            f"/projects/{project_id}/cover",
+            content=PNG_BYTES,
+            headers={**HEADERS, "Content-Type": "image/png"},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        project = Project.model_validate(uploaded.json())
+        assert project.cover_image_path == "cover.png"
+        assert (workspace / "cover.png").read_bytes() == PNG_BYTES
+        assert list(workspace.glob("*.tmp")) == []
+
+        fetched = client.get(f"/projects/{project_id}", headers=HEADERS)
+        assert fetched.status_code == 200
+        assert fetched.json()["cover_image_path"] == "cover.png"
+
+        listing = client.get("/projects", headers=HEADERS)
+        assert listing.json()["items"][0]["cover_image_path"] == "cover.png"
+
+        media = client.get(
+            f"/projects/{project_id}/media",
+            params={"path": "cover.png", "token": TOKEN},
+        )
+        assert media.status_code == 200
+        assert media.content == PNG_BYTES
+        assert media.headers["content-type"].startswith("image/png")
+
+        replaced = client.post(
+            f"/projects/{project_id}/cover",
+            content=JPEG_BYTES,
+            headers={**HEADERS, "Content-Type": "image/jpeg"},
+        )
+        assert replaced.status_code == 200, replaced.text
+        assert replaced.json()["cover_image_path"] == "cover.jpg"
+        assert (workspace / "cover.jpg").read_bytes() == JPEG_BYTES
+        assert not (workspace / "cover.png").exists()
+
+        webp = client.post(
+            f"/projects/{project_id}/cover",
+            content=WEBP_BYTES,
+            headers={**HEADERS, "Content-Type": "image/webp"},
+        )
+        assert webp.status_code == 200, webp.text
+        assert webp.json()["cover_image_path"] == "cover.webp"
+        assert not (workspace / "cover.jpg").exists()
+        media_webp = client.get(
+            f"/projects/{project_id}/media",
+            params={"path": "cover.webp"},
+            headers=HEADERS,
+        )
+        assert media_webp.status_code == 200
+        assert media_webp.content == WEBP_BYTES
+        assert media_webp.headers["content-type"].startswith("image/webp")
+
+        deleted = client.delete(f"/projects/{project_id}/cover", headers=HEADERS)
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["cover_image_path"] is None
+        assert list(workspace.glob("cover.*")) == []
+        assert client.get(
+            f"/projects/{project_id}/media",
+            params={"path": "cover.webp"},
+            headers=HEADERS,
+        ).status_code == 404
+
+        idempotent = client.delete(f"/projects/{project_id}/cover", headers=HEADERS)
+        assert idempotent.status_code == 200
+        assert idempotent.json()["cover_image_path"] is None
+
+
+def test_project_cover_validates_type_size_auth_not_found_and_paths(
+    tmp_path: Path,
+) -> None:
+    app = make_app(tmp_path)
+    with TestClient(app) as client:
+        project = create_project(client)
+        project_id = project["id"]
+        workspace = workspace_dir(app, project_id)
+
+        unauth = client.post(
+            f"/projects/{project_id}/cover",
+            content=PNG_BYTES,
+            headers={"Content-Type": "image/png"},
+        )
+        assert unauth.status_code == 401
+        assert unauthorized_payload_code(unauth.json()) == UNAUTHORIZED_CODE
+
+        missing = client.post(
+            "/projects/no-existe/cover",
+            content=PNG_BYTES,
+            headers={**HEADERS, "Content-Type": "image/png"},
+        )
+        assert missing.status_code == 404
+        assert ErrorResponse.model_validate(missing.json()).code == "NOT_FOUND"
+
+        missing_delete = client.delete("/projects/no-existe/cover", headers=HEADERS)
+        assert missing_delete.status_code == 404
+
+        bad_type = client.post(
+            f"/projects/{project_id}/cover",
+            content=b"<svg></svg>",
+            headers={**HEADERS, "Content-Type": "image/svg+xml"},
+        )
+        assert bad_type.status_code == 400
+        assert ErrorResponse.model_validate(bad_type.json()).code == "BAD_REQUEST"
+
+        mismatch = client.post(
+            f"/projects/{project_id}/cover",
+            content=JPEG_BYTES,
+            headers={**HEADERS, "Content-Type": "image/png"},
+        )
+        assert mismatch.status_code == 400
+        assert ErrorResponse.model_validate(mismatch.json()).code == "BAD_REQUEST"
+
+        empty = client.post(
+            f"/projects/{project_id}/cover",
+            content=b"",
+            headers={**HEADERS, "Content-Type": "image/png"},
+        )
+        assert empty.status_code == 400
+
+        too_big = client.post(
+            f"/projects/{project_id}/cover",
+            content=PNG_BYTES + b"0" * (projects_routes.MAX_COVER_BYTES),
+            headers={**HEADERS, "Content-Type": "image/png"},
+        )
+        assert too_big.status_code == 400
+        assert "5 MB" in too_big.json()["message"]
+        assert list(workspace.glob("cover.*")) == []
+        assert list(workspace.glob("*.tmp")) == []
+
+        # La portada no admite rutas arbitrarias ni otros archivos raíz.
+        (workspace / "other.png").write_bytes(PNG_BYTES)
+        not_cover = client.get(
+            f"/projects/{project_id}/media",
+            params={"path": "other.png"},
+            headers=HEADERS,
+        )
+        assert not_cover.status_code == 400
+        traversal = client.get(
+            f"/projects/{project_id}/media",
+            params={"path": "../cover.png"},
+            headers=HEADERS,
+        )
+        assert traversal.status_code == 400
+
+
+def unauthorized_payload_code(body: dict[str, Any]) -> str:
+    return str(ErrorResponse.model_validate(body).code)
+
+
 # -- Encolado: script:generate y regenerate -------------------------------
 
 

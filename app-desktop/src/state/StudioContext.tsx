@@ -51,16 +51,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     refreshInFlightRef.current = true;
     try {
       const activeProjectId = activeProjectIdRef.current;
-      const [jobsResult, healthResult, projectResult] = await Promise.allSettled([
-        apiClient.listJobs(),
-        apiClient.getHealth(),
-        activeProjectId ? apiClient.getProject(activeProjectId) : Promise.resolve(null),
-      ]);
+      const [jobsResult, healthResult, projectsResult, projectResult] =
+        await Promise.allSettled([
+          apiClient.listJobs(),
+          apiClient.getHealth(),
+          apiClient.listProjects(),
+          activeProjectId ? apiClient.getProject(activeProjectId) : Promise.resolve(null),
+        ]);
       if (jobsResult.status === 'fulfilled') {
         dispatch({ type: 'JOBS_SET', jobs: jobsResult.value.items });
       }
       if (healthResult.status === 'fulfilled') {
         dispatch({ type: 'HEALTH_SET', health: healthResult.value });
+      }
+      if (projectsResult.status === 'fulfilled') {
+        dispatch({ type: 'PROJECTS_SET', projects: projectsResult.value.items });
       }
       if (projectResult.status === 'fulfilled' && projectResult.value) {
         dispatch({ type: 'ACTIVE_PROJECT_SET', project: projectResult.value });

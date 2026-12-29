@@ -110,6 +110,7 @@ class Project(_ClosedModel):
     status: Literal["draft", "ready", "rendering", "done", "failed"]
     storyboard: Storyboard | None = None
     output_video_path: str | None = None
+    cover_image_path: str | None = None
     created_at: AwareDatetime
     updated_at: AwareDatetime
 

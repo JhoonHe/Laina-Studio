@@ -38,6 +38,7 @@ export type StudioAction =
   | { type: 'HEALTH_SET'; health: HealthResponse | null }
   | { type: 'CATALOG_SET'; catalog: CatalogResponse | null }
   | { type: 'PROJECTS_SET'; projects: Project[] }
+  | { type: 'PROJECT_UPSERT'; project: Project }
   | { type: 'ACTIVE_PROJECT_SET'; project: Project | null }
   | { type: 'JOBS_SET'; jobs: Job[] }
   | { type: 'JOB_UPSERT'; job: Job }
@@ -68,6 +69,15 @@ function upsertJob(jobs: Job[], job: Job): Job[] {
   if (index === -1) return [job, ...jobs];
   const next = jobs.slice();
   next[index] = job;
+  return next;
+}
+
+/** Mantiene `projects` y `activeProject` sincronizados con el mismo objeto. */
+function upsertProject(projects: Project[], project: Project): Project[] {
+  const index = projects.findIndex((candidate) => candidate.id === project.id);
+  if (index === -1) return [...projects, project];
+  const next = projects.slice();
+  next[index] = project;
   return next;
 }
 
@@ -197,10 +207,30 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
       return { ...state, health: action.health };
     case 'CATALOG_SET':
       return { ...state, catalog: action.catalog };
-    case 'PROJECTS_SET':
-      return { ...state, projects: action.projects };
+    case 'PROJECTS_SET': {
+      const activeProject = state.activeProject
+        ? action.projects.find((project) => project.id === state.activeProject?.id) ?? null
+        : null;
+      return { ...state, projects: action.projects, activeProject };
+    }
+    case 'PROJECT_UPSERT':
+      return {
+        ...state,
+        projects: upsertProject(state.projects, action.project),
+        activeProject:
+          state.activeProject?.id === action.project.id
+            ? action.project
+            : state.activeProject,
+      };
     case 'ACTIVE_PROJECT_SET':
-      return { ...state, activeProject: action.project };
+      if (action.project === null) {
+        return { ...state, activeProject: null };
+      }
+      return {
+        ...state,
+        projects: upsertProject(state.projects, action.project),
+        activeProject: action.project,
+      };
     case 'JOBS_SET':
       return { ...state, jobs: action.jobs };
     case 'JOB_UPSERT':

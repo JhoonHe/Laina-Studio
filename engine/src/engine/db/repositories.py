@@ -69,6 +69,7 @@ class ProjectRepository:
         config_json: str | dict[str, Any] | None = None,
         storyboard_json: str | None = None,
         output_video_path: str | None = None,
+        cover_image_path: str | None = None,
     ) -> ProjectORM:
         now = utc_now_iso()
         config_text = _as_json_text(config_json) if config_json is not None else "{}"
@@ -80,6 +81,7 @@ class ProjectRepository:
             config_json=config_text or "{}",
             storyboard_json=storyboard_json,
             output_video_path=output_video_path,
+            cover_image_path=cover_image_path,
             created_at=now,
             updated_at=now,
         )
@@ -107,6 +109,7 @@ class ProjectRepository:
         config_json: str | dict[str, Any] | None = _UNSET,
         storyboard_json: str | None = _UNSET,
         output_video_path: str | None = _UNSET,
+        cover_image_path: str | None = _UNSET,
     ) -> ProjectORM | None:
         with self._session_factory() as session:
             project = session.get(ProjectORM, project_id)
@@ -124,6 +127,8 @@ class ProjectRepository:
                 project.storyboard_json = storyboard_json
             if output_video_path is not _UNSET:
                 project.output_video_path = output_video_path
+            if cover_image_path is not _UNSET:
+                project.cover_image_path = cover_image_path
             project.updated_at = utc_now_iso()
             session.commit()
             return project

@@ -152,6 +152,21 @@ export class StudioApiClient {
     });
   }
 
+  uploadProjectCover(projectId: string, file: Blob): Promise<Project> {
+    const contentType = file.type || 'application/octet-stream';
+    return this.request<Project>(`/projects/${encodeURIComponent(projectId)}/cover`, {
+      method: 'POST',
+      headers: { 'Content-Type': contentType },
+      body: file,
+    });
+  }
+
+  deleteProjectCover(projectId: string): Promise<Project> {
+    return this.request<Project>(`/projects/${encodeURIComponent(projectId)}/cover`, {
+      method: 'DELETE',
+    });
+  }
+
   generateProjectScript(projectId: string, body?: GenerateScriptRequest): Promise<Job> {
     return this.request<Job>(`/projects/${encodeURIComponent(projectId)}/script:generate`, {
       method: 'POST',
