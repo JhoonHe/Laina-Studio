@@ -234,6 +234,55 @@ def test_create_project_rejects_invalid_payload_and_style_pack(tmp_path: Path) -
         assert ErrorResponse.model_validate(invalid_voice.json()).code == "VALIDATION_ERROR"
 
 
+# -- Validación de output_video_path (MP4) ---------------------------------
+
+
+def test_output_video_path_only_published_when_valid_mp4(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    with TestClient(app) as client:
+        project = create_project(client)
+        project_id = project["id"]
+        workspace = workspace_dir(app, project_id)
+
+        # Archivo de 0 bytes → no se publica.
+        (workspace / "output" / "video.mp4").write_bytes(b"")
+        app.state.project_repo.update(project_id, output_video_path="output/video.mp4")
+        fetched = client.get(f"/projects/{project_id}", headers=HEADERS)
+        assert fetched.status_code == 200
+        assert Project.model_validate(fetched.json()).output_video_path is None
+
+        # Extensión distinta de .mp4 → no se publica.
+        (workspace / "output" / "video.mov").write_bytes(b"contenido")
+        app.state.project_repo.update(project_id, output_video_path="output/video.mov")
+        fetched = client.get(f"/projects/{project_id}", headers=HEADERS)
+        assert Project.model_validate(fetched.json()).output_video_path is None
+
+        # Ruta inexistente → no se publica.
+        app.state.project_repo.update(project_id, output_video_path="output/falta.mp4")
+        fetched = client.get(f"/projects/{project_id}", headers=HEADERS)
+        assert Project.model_validate(fetched.json()).output_video_path is None
+
+        # Ruta que escapa de output/ → no se publica.
+        app.state.project_repo.update(project_id, output_video_path="../video.mp4")
+        fetched = client.get(f"/projects/{project_id}", headers=HEADERS)
+        assert Project.model_validate(fetched.json()).output_video_path is None
+
+        # MP4 real y no vacío → sí se publica.
+        (workspace / "output" / "video.mp4").write_bytes(b"mp4-real")
+        app.state.project_repo.update(project_id, output_video_path="output/video.mp4")
+        fetched = client.get(f"/projects/{project_id}", headers=HEADERS)
+        assert fetched.status_code == 200
+        assert (
+            Project.model_validate(fetched.json()).output_video_path
+            == "output/video.mp4"
+        )
+
+        listing = client.get("/projects", headers=HEADERS)
+        assert listing.status_code == 200
+        item = next(i for i in listing.json()["items"] if i["id"] == project_id)
+        assert item["output_video_path"] == "output/video.mp4"
+
+
 # -- Escenas: listado y edición validada ----------------------------------
 
 

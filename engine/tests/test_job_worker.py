@@ -206,6 +206,22 @@ class OOMRenderer:
         raise LainaError("CUDA out of memory", code="OOM_ERROR")
 
 
+class MissingOutputRenderer:
+    """Devuelve una ruta sin escribir ningún archivo."""
+
+    async def render(self, *, storyboard: Storyboard, output_path: Path) -> str:
+        return str(output_path)
+
+
+class EmptyOutputRenderer:
+    """Escribe un archivo MP4 de 0 bytes."""
+
+    async def render(self, *, storyboard: Storyboard, output_path: Path) -> str:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(b"")
+        return str(output_path)
+
+
 class FakeFactory:
     """Fábrica determinista que inyecta los proveedores falsos al ``Pipeline``."""
 
@@ -548,3 +564,97 @@ def test_worker_propagates_oom_with_fallback_profile(
         render_concurrency=1,
     )
     assert projects.get("proj-1").status == "failed"  # type: ignore[union-attr]
+
+
+# -- validación del MP4 de salida ---------------------------------------
+
+
+def test_worker_fails_when_render_produces_no_file(
+    db: dict[str, Any], tmp_path: Path
+) -> None:
+    projects = db["project_repo"]
+    jobs = db["job_repo"]
+    seed_project(projects)
+    job = jobs.enqueue("proj-1", JobType.render)
+    renderer = MissingOutputRenderer()
+
+    async def scenario() -> Event:
+        worker, bus = build_worker(db, tmp_path, factory=FakeFactory(renderer=renderer))
+        async with bus.subscribe(job_id=job.id) as queue:
+            await worker.start()
+            terminal = await wait_for_terminal(queue)
+            await worker.stop()
+        return terminal
+
+    terminal = run(scenario())
+    # El pipeline emite `job.completed` antes de devolver el resultado; la
+    # validación posterior del worker marca el trabajo como fallido.
+    assert terminal.type.value == "job.completed"
+
+    stored = jobs.get(job.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    schema = stored.to_pydantic()
+    assert schema.error is not None
+    assert schema.error.code == "RENDER_NO_OUTPUT"
+    assert projects.get("proj-1").status == "failed"  # type: ignore[union-attr]
+
+
+def test_worker_fails_when_render_produces_empty_file(
+    db: dict[str, Any], tmp_path: Path
+) -> None:
+    projects = db["project_repo"]
+    jobs = db["job_repo"]
+    seed_project(projects)
+    job = jobs.enqueue("proj-1", JobType.render)
+    renderer = EmptyOutputRenderer()
+
+    async def scenario() -> Event:
+        worker, bus = build_worker(db, tmp_path, factory=FakeFactory(renderer=renderer))
+        async with bus.subscribe(job_id=job.id) as queue:
+            await worker.start()
+            terminal = await wait_for_terminal(queue)
+            await worker.stop()
+        return terminal
+
+    terminal = run(scenario())
+    assert terminal.type.value == "job.completed"
+
+    stored = jobs.get(job.id)
+    assert stored is not None
+    assert stored.status == "failed"
+    schema = stored.to_pydantic()
+    assert schema.error is not None
+    assert schema.error.code == "RENDER_EMPTY_OUTPUT"
+    assert projects.get("proj-1").status == "failed"  # type: ignore[union-attr]
+
+
+def test_worker_scene_regenerate_without_render_does_not_require_mp4(
+    db: dict[str, Any], tmp_path: Path
+) -> None:
+    projects = db["project_repo"]
+    jobs = db["job_repo"]
+    seed_project_with_audio(projects)
+    job = jobs.enqueue(
+        "proj-1",
+        JobType.scene_regenerate,
+        scene_ids=["scene-01"],
+        payload={"steps": ["tts", "transcribe"]},
+    )
+
+    async def scenario() -> Event:
+        worker, bus = build_worker(db, tmp_path)
+        async with bus.subscribe(job_id=job.id) as queue:
+            await worker.start()
+            terminal = await wait_for_terminal(queue)
+            await worker.stop()
+        return terminal
+
+    terminal = run(scenario())
+    # Regenerar solo voz + subtítulos (sin render) debe completar, no fallar
+    # exigiendo un MP4 inexistente.
+    assert terminal.type.value == "job.completed"
+    stored = jobs.get(job.id)
+    assert stored is not None
+    assert stored.status == "done"
+    assert projects.get("proj-1").status == "done"  # type: ignore[union-attr]

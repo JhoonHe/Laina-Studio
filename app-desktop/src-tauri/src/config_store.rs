@@ -17,6 +17,7 @@ pub const ENV_DATA_DIR: &str = "LAINA_DATA_DIR";
 pub const ENV_MODELS_DIR: &str = "LAINA_MODELS_DIR";
 pub const ENV_HF_HOME: &str = "HF_HOME";
 pub const ENV_GEMINI_MODEL: &str = "LAINA_GEMINI_MODEL";
+pub const ENV_GEMINI_TIMEOUT: &str = "LAINA_GEMINI_TIMEOUT_SEC";
 pub const ENV_GEMINI_API_KEY: &str = "GEMINI_API_KEY";
 pub const ENV_ENGINE_PORT: &str = "LAINA_ENGINE_PORT";
 
@@ -38,6 +39,8 @@ pub struct DesktopSettings {
     pub hf_home: Option<String>,
     #[serde(rename = "LAINA_GEMINI_MODEL", skip_serializing_if = "Option::is_none")]
     pub laina_gemini_model: Option<String>,
+    #[serde(rename = "LAINA_GEMINI_TIMEOUT_SEC", skip_serializing_if = "Option::is_none")]
+    pub laina_gemini_timeout_sec: Option<String>,
 }
 
 /// Origen efectivo de un valor de configuración.
@@ -58,6 +61,7 @@ pub struct ResolvedConfig {
     pub laina_models_dir: Option<String>,
     pub hf_home: Option<String>,
     pub laina_gemini_model: Option<String>,
+    pub laina_gemini_timeout_sec: Option<String>,
     pub gemini_api_key: Option<String>,
     pub engine_port: Option<String>,
     pub sources: ConfigSources,
@@ -69,6 +73,7 @@ pub struct ConfigSources {
     pub laina_models_dir: ConfigSource,
     pub hf_home: ConfigSource,
     pub laina_gemini_model: ConfigSource,
+    pub laina_gemini_timeout_sec: ConfigSource,
     pub gemini_api_key: ConfigSource,
 }
 
@@ -90,6 +95,8 @@ pub struct DesktopConfigInput {
     pub hf_home: Option<String>,
     #[serde(alias = "LAINA_GEMINI_MODEL")]
     pub laina_gemini_model: Option<String>,
+    #[serde(alias = "LAINA_GEMINI_TIMEOUT_SEC")]
+    pub laina_gemini_timeout_sec: Option<String>,
     #[serde(alias = "GEMINI_API_KEY")]
     pub gemini_api_key: Option<String>,
     pub clear_gemini_api_key: Option<bool>,
@@ -101,6 +108,7 @@ pub struct EffectiveDesktopConfig {
     pub laina_models_dir: Option<String>,
     pub hf_home: Option<String>,
     pub laina_gemini_model: Option<String>,
+    pub laina_gemini_timeout_sec: Option<String>,
 }
 
 /// Salida segura de `get_desktop_config`: jamás incluye el valor de la clave.
@@ -279,6 +287,7 @@ where
     let env_models_dir = env(ENV_MODELS_DIR);
     let env_hf_home = env(ENV_HF_HOME);
     let env_gemini_model = env(ENV_GEMINI_MODEL);
+    let env_gemini_timeout = env(ENV_GEMINI_TIMEOUT);
     let env_gemini_api_key = env(ENV_GEMINI_API_KEY);
     let env_engine_port = env(ENV_ENGINE_PORT);
 
@@ -290,6 +299,10 @@ where
     let file_hf_home = settings.hf_home.as_deref().and_then(|v| normalize(v.to_string()));
     let file_gemini_model = settings
         .laina_gemini_model
+        .as_deref()
+        .and_then(|v| normalize(v.to_string()));
+    let file_gemini_timeout = settings
+        .laina_gemini_timeout_sec
         .as_deref()
         .and_then(|v| normalize(v.to_string()));
 
@@ -304,6 +317,8 @@ where
     let (hf_home, hf_home_source) = resolve_value(env_hf_home, file_hf_home);
     let (laina_gemini_model, gemini_model_source) =
         resolve_value(env_gemini_model, file_gemini_model);
+    let (laina_gemini_timeout_sec, gemini_timeout_source) =
+        resolve_value(env_gemini_timeout, file_gemini_timeout);
 
     let (gemini_api_key, gemini_key_source) = if let Some(value) = env_gemini_api_key {
         (Some(value), ConfigSource::Env)
@@ -318,6 +333,7 @@ where
         laina_models_dir,
         hf_home,
         laina_gemini_model,
+        laina_gemini_timeout_sec,
         gemini_api_key,
         engine_port: env_engine_port,
         sources: ConfigSources {
@@ -325,6 +341,7 @@ where
             laina_models_dir: models_dir_source,
             hf_home: hf_home_source,
             laina_gemini_model: gemini_model_source,
+            laina_gemini_timeout_sec: gemini_timeout_source,
             gemini_api_key: gemini_key_source,
         },
     }
@@ -359,6 +376,9 @@ pub fn engine_env_overrides(resolved: &ResolvedConfig) -> Vec<(String, String)> 
     if let Some(value) = &resolved.laina_gemini_model {
         vars.push((ENV_GEMINI_MODEL.to_string(), value.clone()));
     }
+    if let Some(value) = &resolved.laina_gemini_timeout_sec {
+        vars.push((ENV_GEMINI_TIMEOUT.to_string(), value.clone()));
+    }
     if let Some(value) = &resolved.gemini_api_key {
         vars.push((ENV_GEMINI_API_KEY.to_string(), value.clone()));
     }
@@ -374,6 +394,7 @@ fn build_view(settings: DesktopSettings, resolved: &ResolvedConfig) -> DesktopCo
             laina_models_dir: resolved.laina_models_dir.clone(),
             hf_home: resolved.hf_home.clone(),
             laina_gemini_model: resolved.laina_gemini_model.clone(),
+            laina_gemini_timeout_sec: resolved.laina_gemini_timeout_sec.clone(),
         },
         sources: resolved.sources.clone(),
         has_gemini_api_key: resolved.gemini_api_key.is_some(),
@@ -415,6 +436,24 @@ fn normalize_path_override(raw: String) -> Result<Option<String>, String> {
     }
 }
 
+/// Valida el timeout de Gemini como número estrictamente mayor que 0.
+/// Devuelve `None` cuando se quiere eliminar el override (cadena vacía).
+fn normalize_timeout_override(raw: String) -> Result<Option<String>, String> {
+    if raw.contains('\0') {
+        return Err("El timeout contiene caracteres no permitidos".to_string());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    match trimmed.parse::<f64>() {
+        Ok(value) if value.is_finite() && value > 0.0 => Ok(Some(trimmed.to_string())),
+        _ => Err(format!(
+            "{ENV_GEMINI_TIMEOUT} debe ser un número mayor que 0."
+        )),
+    }
+}
+
 /// Aplica `DesktopConfigInput` sobre `path` y `store`.
 /// Nunca persiste `GEMINI_API_KEY` en el archivo de configuración.
 pub fn apply_desktop_config_to(
@@ -438,6 +477,9 @@ pub fn apply_desktop_config_to(
             return Err("El modelo contiene caracteres no permitidos".to_string());
         }
         settings.laina_gemini_model = normalize(raw);
+    }
+    if let Some(raw) = input.laina_gemini_timeout_sec {
+        settings.laina_gemini_timeout_sec = normalize_timeout_override(raw)?;
     }
 
     save_settings_to(path, &settings)?;
@@ -515,6 +557,10 @@ mod tests {
         }
     }
 
+    fn env_value(pairs: &[(String, String)], key: &str) -> Option<String> {
+        pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
     #[test]
     fn precedence_env_over_file_and_keyring_over_defaults() {
         let settings = DesktopSettings {
@@ -522,6 +568,7 @@ mod tests {
             laina_models_dir: Some("C:\\file-models".to_string()),
             hf_home: Some("C:\\file-hf".to_string()),
             laina_gemini_model: Some("file-model".to_string()),
+            ..Default::default()
         };
 
         // 1) env explícito gana sobre archivo para LAINA_DATA_DIR.
@@ -591,6 +638,7 @@ mod tests {
             laina_models_dir: Some("C:\\file-models".to_string()),
             hf_home: Some("C:\\file-hf".to_string()),
             laina_gemini_model: Some("file-model".to_string()),
+            ..Default::default()
         };
         let resolved = resolve_config_with(
             &settings,
@@ -622,6 +670,7 @@ mod tests {
             laina_models_dir: Some("".to_string()),
             hf_home: Some("D:\\hf".to_string()),
             laina_gemini_model: Some("gemini-x".to_string()),
+            laina_gemini_timeout_sec: Some("75".to_string()),
             gemini_api_key: Some("super-secret-key".to_string()),
             clear_gemini_api_key: None,
         };
@@ -637,6 +686,7 @@ mod tests {
         assert!(loaded.laina_models_dir.is_none());
         assert_eq!(loaded.hf_home.as_deref(), Some("D:\\hf"));
         assert_eq!(loaded.laina_gemini_model.as_deref(), Some("gemini-x"));
+        assert_eq!(loaded.laina_gemini_timeout_sec.as_deref(), Some("75"));
         assert_eq!(
             store.get_gemini_api_key().unwrap().as_deref(),
             Some("super-secret-key")
@@ -675,6 +725,55 @@ mod tests {
             PathBuf::from("C:\\Custom\\LocalAppData")
                 .join("LainaStudio")
                 .join("desktop-settings.json")
+        );
+    }
+
+    #[test]
+    fn timeout_override_is_validated_positive_and_removable() {
+        assert_eq!(
+            normalize_timeout_override("90".to_string()).unwrap(),
+            Some("90".to_string())
+        );
+        assert_eq!(
+            normalize_timeout_override(" 12.5 ".to_string()).unwrap(),
+            Some("12.5".to_string())
+        );
+        assert_eq!(normalize_timeout_override("".to_string()).unwrap(), None);
+        assert!(normalize_timeout_override("0".to_string()).is_err());
+        assert!(normalize_timeout_override("-1".to_string()).is_err());
+        assert!(normalize_timeout_override("abc".to_string()).is_err());
+        assert!(normalize_timeout_override("nan".to_string()).is_err());
+    }
+
+    #[test]
+    fn timeout_resolves_env_over_file_and_injects_to_engine() {
+        let settings = DesktopSettings {
+            laina_gemini_timeout_sec: Some("30".to_string()),
+            ..Default::default()
+        };
+        let resolved = resolve_config_with(
+            &settings,
+            None,
+            map_env(&[("LAINA_GEMINI_TIMEOUT_SEC", "45")]),
+        );
+        assert_eq!(resolved.laina_gemini_timeout_sec.as_deref(), Some("45"));
+        assert_eq!(
+            resolved.sources.laina_gemini_timeout_sec,
+            ConfigSource::Env
+        );
+
+        let vars = engine_env_overrides(&resolved);
+        assert_eq!(
+            env_value(&vars, ENV_GEMINI_TIMEOUT),
+            Some("45".to_string())
+        );
+
+        // Sin env, el archivo prevalece.
+        let file_only = resolve_config_with(&settings, None, map_env(&[]));
+        assert_eq!(file_only.laina_gemini_timeout_sec.as_deref(), Some("30"));
+        assert_eq!(
+            file_only.sources.laina_gemini_timeout_sec,
+            ConfigSource::File
         );
     }
 }

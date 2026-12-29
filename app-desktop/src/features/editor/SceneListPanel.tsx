@@ -163,6 +163,20 @@ export function SceneListPanel({
     [jobs, project.id],
   );
 
+  // La transcripción ya se ejecutó (y terminó) para este proyecto cuando hay un
+  // trabajo `transcribe`/`full_pipeline`/`scene_regenerate` completado.
+  const transcribeCompleted = useMemo(
+    () =>
+      projectJobs.some(
+        (job) =>
+          job.status === 'done' &&
+          (job.type === 'transcribe' ||
+            job.type === 'full_pipeline' ||
+            job.type === 'scene_regenerate'),
+      ),
+    [projectJobs],
+  );
+
   function resolvePhaseStatus(action: PhaseAction): PhaseStatus {
     const matchesActivePhase = (job: Job): boolean => {
       if (job.type === action.type) return true;
@@ -407,6 +421,8 @@ export function SceneListPanel({
               const unsaved = scene.id === draftSceneId;
               const hasAudio = scene.audio !== null && scene.audio !== undefined;
               const hasCaptions = (scene.captions?.length ?? 0) > 0;
+              const captionsEmptyAfterTranscribe =
+                hasAudio && !hasCaptions && transcribeCompleted;
               return (
                 <li
                   key={scene.id}
@@ -438,10 +454,22 @@ export function SceneListPanel({
                       {hasAudio ? 'Voz lista' : 'Voz pendiente'}
                     </StatusBadge>
                     <StatusBadge
-                      tone={hasCaptions ? 'success' : 'neutral'}
-                      title={hasCaptions ? 'Subtítulos generados' : 'Sin subtítulos'}
+                      tone={hasCaptions ? 'success' : captionsEmptyAfterTranscribe ? 'danger' : hasAudio ? 'warning' : 'neutral'}
+                      title={
+                        hasCaptions
+                          ? 'Subtítulos generados'
+                          : captionsEmptyAfterTranscribe
+                            ? 'La transcripción no produjo subtítulos para esta escena'
+                            : hasAudio
+                              ? 'Audio listo; ejecuta la fase de transcripción'
+                              : 'Genera la voz antes de transcribir'
+                      }
                     >
-                      {hasCaptions ? 'Subtítulos listos' : 'Subtítulos pendientes'}
+                      {hasCaptions
+                        ? 'Subtítulos listos'
+                        : captionsEmptyAfterTranscribe
+                          ? 'Sin texto transcrito'
+                          : 'Subtítulos pendientes'}
                     </StatusBadge>
                     {unsaved ? <StatusBadge tone="warning">Cambios sin guardar</StatusBadge> : null}
                   </div>

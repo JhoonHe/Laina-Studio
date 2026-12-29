@@ -2,24 +2,35 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import type { EngineConnection } from './api/bridge';
 import type { CatalogResponse, HealthResponse, Project } from './api/client';
 import { makeScene, makeStoryboard } from './features/editor/testFixtures';
 
 const hoisted = vi.hoisted(() => ({
   tauri: false,
   invokeMock: vi.fn(),
-}));
-
-vi.mock('./api/bridge', () => ({
-  isTauri: () => hoisted.tauri,
-  getEngineConnection: async () => ({
+  connection: {
     base_url: 'http://127.0.0.1:8765',
     ws_url: 'ws://127.0.0.1:8765/ws/events',
     token: 'test-session-token',
     port: 8765,
     status: 'ready',
     last_error: null,
-  }),
+  } as EngineConnection,
+}));
+
+const READY_CONNECTION: EngineConnection = {
+  base_url: 'http://127.0.0.1:8765',
+  ws_url: 'ws://127.0.0.1:8765/ws/events',
+  token: 'test-session-token',
+  port: 8765,
+  status: 'ready',
+  last_error: null,
+};
+
+vi.mock('./api/bridge', () => ({
+  isTauri: () => hoisted.tauri,
+  getEngineConnection: async () => hoisted.connection,
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -257,6 +268,7 @@ function installFetchMock(state: MockRouterState) {
 beforeEach(() => {
   hoisted.tauri = false;
   hoisted.invokeMock.mockReset();
+  hoisted.connection = READY_CONNECTION;
   MockWebSocket.instances = [];
   installFetchMock({
     projects: [makeProject()],
@@ -609,7 +621,7 @@ describe('App — shell, proyectos y diagnóstico', () => {
     });
 
     const user = await renderApp();
-    await user.click(screen.getByRole('button', { name: 'Diagnóstico' }));
+    await user.click(screen.getByRole('button', { name: 'Configuración' }));
     const dialog = screen.getByRole('dialog', { name: 'Diagnóstico del motor' });
 
     expect(await within(dialog).findByText('Clave guardada en Credential Manager')).toBeInTheDocument();
@@ -632,6 +644,7 @@ describe('App — shell, proyectos y diagnóstico', () => {
         laina_models_dir: '',
         hf_home: '',
         laina_gemini_model: '',
+        laina_gemini_timeout_sec: '',
         gemini_api_key: 'clave-temporal',
       },
     });
@@ -639,5 +652,39 @@ describe('App — shell, proyectos y diagnóstico', () => {
       hoisted.invokeMock.mock.calls.some(([command]) => command === 'restart_engine'),
     ).toBe(true);
     expect(keyInput.value).toBe('');
+  });
+
+  it('muestra el stderr redactado en <pre> copiable con botón de reinicio al fallar el arranque', async () => {
+    hoisted.tauri = true;
+    hoisted.connection = {
+      base_url: '',
+      ws_url: '',
+      token: '',
+      port: 0,
+      status: 'error',
+      last_error:
+        'No se pudo iniciar el motor.\nTraceback (most recent call last):\n  ImportError: sin módulo',
+    };
+    hoisted.invokeMock.mockImplementation(async (command: string) => {
+      if (command === 'restart_engine') {
+        return READY_CONNECTION;
+      }
+      throw new Error(`Comando no simulado: ${command}`);
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('Sin conexión con el motor local');
+
+    await user.click(screen.getByRole('button', { name: 'Diagnóstico' }));
+    const dialog = screen.getByRole('dialog', { name: 'Diagnóstico del motor' });
+
+    const pre = dialog.querySelector('pre');
+    expect(pre).not.toBeNull();
+    expect(pre).toHaveTextContent('ImportError: sin módulo');
+    expect(
+      within(dialog).getByRole('button', { name: 'Reintentar arranque del motor' }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Copiar' })).toBeInTheDocument();
   });
 });

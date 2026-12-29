@@ -12,6 +12,7 @@ export interface TopBarProps {
   wsStatus: WsStatus;
   health: HealthResponse | null;
   onOpenDiagnostics: () => void;
+  onOpenConfig: () => void;
 }
 
 const WS_LABELS: Record<WsStatus, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> = {
@@ -35,6 +36,7 @@ export function TopBar({
   wsStatus,
   health,
   onOpenDiagnostics,
+  onOpenConfig,
 }: TopBarProps) {
   const ws = WS_LABELS[wsStatus];
   const gpu = health?.gpu ?? null;
@@ -125,6 +127,13 @@ export function TopBar({
           className="rounded-md border border-slate-600 px-3 py-1.5 text-sm font-medium text-slate-100 hover:bg-slate-800"
         >
           Diagnóstico
+        </button>
+        <button
+          type="button"
+          onClick={onOpenConfig}
+          className="rounded-md border border-slate-600 px-3 py-1.5 text-sm font-medium text-slate-100 hover:bg-slate-800"
+        >
+          Configuración
         </button>
       </div>
     </header>

@@ -1,7 +1,7 @@
 ---
 id: T-035
 titulo: "Motor y estabilidad: stderr en dev, validación de MP4/subtítulos, selector Gemini/rutas y pestañas Diagnóstico/Configuración"
-estado: pendiente
+estado: en_revision
 prioridad: alta
 creada: 2026-12-28
 ---

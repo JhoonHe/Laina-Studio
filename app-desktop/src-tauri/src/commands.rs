@@ -174,6 +174,21 @@ pub fn save_desktop_config(input: DesktopConfigInput) -> Result<(), String> {
     config_store::apply_desktop_config(input)
 }
 
+/// Abre el diálogo nativo de selección de carpeta y devuelve la ruta elegida
+/// (o `None` si el usuario cancela). Se ejecuta en un hilo de bloqueo para no
+/// congelar la UI.
+#[tauri::command]
+pub async fn select_directory() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Seleccionar carpeta")
+            .pick_folder()
+            .map(|path| path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|err| format!("Fallo interno al abrir el selector de carpetas: {err}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

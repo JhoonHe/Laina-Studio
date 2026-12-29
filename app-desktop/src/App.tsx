@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Project } from './api/client';
 import { ErrorBanner } from './components/ErrorBanner';
 import { TopBar, type MainView } from './components/TopBar';
-import { DiagnosticsModal } from './features/diagnostics/DiagnosticsModal';
+import { DiagnosticsModal, type DiagnosticsTab } from './features/diagnostics/DiagnosticsModal';
 import { ProjectStudioView } from './features/editor/ProjectStudioView';
 import { ProjectsView } from './features/projects/ProjectsView';
 import { StudioProvider, useStudio } from './state/StudioContext';
@@ -34,6 +34,7 @@ function AppShell() {
   const { state, dispatch } = useStudio();
   const [view, setView] = useState<MainView>('projects');
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [diagnosticsTab, setDiagnosticsTab] = useState<DiagnosticsTab>('diagnostics');
 
   const restConnected =
     Boolean(state.connection) &&
@@ -51,6 +52,11 @@ function AppShell() {
     setView('studio');
   }
 
+  function openDiagnostics(tab: DiagnosticsTab) {
+    setDiagnosticsTab(tab);
+    setDiagnosticsOpen(true);
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
       <TopBar
@@ -60,7 +66,8 @@ function AppShell() {
         restConnected={restConnected}
         wsStatus={state.wsStatus}
         health={state.health}
-        onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+        onOpenDiagnostics={() => openDiagnostics('diagnostics')}
+        onOpenConfig={() => openDiagnostics('config')}
       />
 
       {connectionError ? (
@@ -80,6 +87,7 @@ function AppShell() {
       <DiagnosticsModal
         open={diagnosticsOpen}
         onClose={() => setDiagnosticsOpen(false)}
+        initialTab={diagnosticsTab}
       />
     </div>
   );

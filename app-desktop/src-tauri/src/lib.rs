@@ -26,6 +26,7 @@ pub fn run() {
             commands::reveal_project_output,
             commands::get_desktop_config,
             commands::save_desktop_config,
+            commands::select_directory,
         ])
         .setup(move |app| {
             match app.path().resource_dir() {

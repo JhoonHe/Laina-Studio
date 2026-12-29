@@ -211,6 +211,11 @@ class JobWorker:
                 output_path=output_path,
                 force_scene_steps=force_scene_steps,
             )
+            video_path = (
+                self._validated_relative_video_path(result.output_video_path, workspace)
+                if JobPhase.render in phases
+                else None
+            )
         except JobCancelledError:
             if self._shutting_down:
                 # Apagado ordenado: devolver a pending conservando checkpoints.
@@ -246,11 +251,6 @@ class JobWorker:
             self._project_repo.update(project_id, status="failed")
             return
 
-        video_path = (
-            self._relative_video_path(result.output_video_path, workspace)
-            if renders
-            else None
-        )
         artifacts = self._build_artifacts(result.storyboard, video_path)
         self._job_repo.mark_done(
             job_id, artifacts=artifacts, output_video_path=video_path
@@ -328,6 +328,62 @@ class JobWorker:
             )
         except ValueError:
             return str(output_video_path)
+
+    def _validated_relative_video_path(self, output_video_path: str, workspace: Path) -> str:
+        """Valida que el render haya producido un ``.mp4`` útil antes de publicarlo.
+
+        Exige una ruta no vacía con extensión ``.mp4``, que exista como archivo,
+        que no esté vacío (0 bytes) y que quede dentro de ``<workspace>/output/``.
+        Devuelve la ruta relativa al workspace (la misma forma que se persiste en
+        ``Project.output_video_path``).
+        """
+        if not output_video_path:
+            raise PipelineError(
+                "El render no produjo ningún archivo de video.",
+                code="RENDER_NO_OUTPUT",
+            )
+        path = Path(output_video_path)
+        if path.suffix.lower() != ".mp4":
+            raise PipelineError(
+                "El render no produjo un archivo MP4 válido.",
+                code="RENDER_INVALID_OUTPUT",
+            )
+        try:
+            resolved = path.resolve()
+            resolved_workspace = workspace.resolve()
+            resolved_output = (workspace / "output").resolve()
+        except OSError:
+            raise PipelineError(
+                "No se pudo resolver la ruta del video renderizado.",
+                code="RENDER_NO_OUTPUT",
+            )
+        if resolved == resolved_workspace or resolved_workspace not in resolved.parents:
+            raise PipelineError(
+                "El video renderizado queda fuera del workspace del proyecto.",
+                code="RENDER_INVALID_OUTPUT",
+            )
+        if resolved_output not in resolved.parents:
+            raise PipelineError(
+                "El video renderizado queda fuera del directorio de salida.",
+                code="RENDER_INVALID_OUTPUT",
+            )
+        if not resolved.is_file():
+            raise PipelineError(
+                "El archivo de video renderizado no existe.",
+                code="RENDER_NO_OUTPUT",
+            )
+        try:
+            if resolved.stat().st_size == 0:
+                raise PipelineError(
+                    "El archivo de video renderizado está vacío (0 bytes).",
+                    code="RENDER_EMPTY_OUTPUT",
+                )
+        except OSError as exc:
+            raise PipelineError(
+                f"No se pudo leer el video renderizado: {exc}",
+                code="RENDER_NO_OUTPUT",
+            )
+        return self._relative_video_path(output_video_path, workspace) or output_video_path
 
     def _workspace_for(self, project_id: str) -> Path:
         return self._data_dir / "projects" / project_id

@@ -19,6 +19,7 @@ export function OutputVideoPanel({ project }: OutputVideoPanelProps) {
   const { client } = useStudio();
   const [revealError, setRevealError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const inlineVideoRef = useRef<HTMLVideoElement>(null);
   const expandedVideoRef = useRef<HTMLVideoElement>(null);
   const lastTimeRef = useRef(0);
@@ -27,6 +28,10 @@ export function OutputVideoPanel({ project }: OutputVideoPanelProps) {
   const mediaUrl = outputPath
     ? `${client?.buildMediaUrl(project.id, outputPath) ?? ''}&v=${encodeURIComponent(project.updated_at)}`
     : '';
+
+  function handleVideoError() {
+    setVideoError(true);
+  }
 
   async function handleReveal() {
     if (!outputPath) return;
@@ -82,6 +87,15 @@ export function OutputVideoPanel({ project }: OutputVideoPanelProps) {
         />
       ) : null}
 
+      {videoError ? (
+        <ErrorBanner
+          title="No se pudo reproducir el MP4"
+          message="El archivo de video no se pudo cargar. Puede estar dañado, vacío (0 bytes) o haberse movido."
+          details="Vuelve a ejecutar la fase de render (Render) para regenerar el MP4 final."
+          onDismiss={() => setVideoError(false)}
+        />
+      ) : null}
+
       {client ? (
         expanded ? (
           <Modal title="MP4 Final ampliado" onClose={handleCollapse} maxWidthClass="max-w-5xl">
@@ -95,6 +109,7 @@ export function OutputVideoPanel({ project }: OutputVideoPanelProps) {
                 onTimeUpdate={(event) => {
                   lastTimeRef.current = event.currentTarget.currentTime;
                 }}
+                onError={handleVideoError}
                 className="w-full bg-black"
                 data-testid="output-video"
               >
@@ -112,6 +127,7 @@ export function OutputVideoPanel({ project }: OutputVideoPanelProps) {
               onTimeUpdate={(event) => {
                 lastTimeRef.current = event.currentTarget.currentTime;
               }}
+              onError={handleVideoError}
               className="w-full rounded-lg border border-slate-700 bg-black"
               data-testid="output-video"
             >

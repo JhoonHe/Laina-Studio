@@ -202,8 +202,18 @@ def require_project(repo: ProjectRepository, project_id: str) -> ProjectORM:
     return project
 
 
-def project_to_dto(project: ProjectORM) -> Project:
-    """Convierte la fila ORM al DTO público ``Project``."""
+def project_to_dto(project: ProjectORM, data_dir: Path | None = None) -> Project:
+    """Convierte la fila ORM al DTO público ``Project``.
+
+    Si se proporciona ``data_dir``, ``output_video_path`` se publica únicamente
+    cuando apunta a un ``.mp4`` existente, no vacío y contenido en
+    ``<workspace>/output/`` (evitando exponer rutas rotas o archivos de 0 bytes).
+    """
+    output_video_path = project.output_video_path
+    if data_dir is not None:
+        output_video_path = _valid_output_video_path(
+            data_dir, project.id, output_video_path
+        )
     return Project(
         schema_version=SCHEMA_VERSION,
         id=project.id,
@@ -211,11 +221,44 @@ def project_to_dto(project: ProjectORM) -> Project:
         topic=project.topic,
         status=project.status,  # type: ignore[arg-type]
         storyboard=project.storyboard(),
-        output_video_path=project.output_video_path,
+        output_video_path=output_video_path,
         cover_image_path=project.cover_image_path,
         created_at=project.created_at,
         updated_at=project.updated_at,
     )
+
+
+def _valid_output_video_path(
+    data_dir: Path, project_id: str, relative_path: str | None
+) -> str | None:
+    """Devuelve la ruta relativa si es un MP4 válido dentro del workspace.
+
+    Rechaza rutas vacías, extensiones distintas de ``.mp4``, archivos
+    inexistentes, de 0 bytes o que escapen de ``<workspace>/output/``.
+    """
+    if not relative_path:
+        return None
+    path = Path(relative_path)
+    if path.suffix.lower() != ".mp4":
+        return None
+    workspace = data_dir / "projects" / project_id
+    candidate = workspace / relative_path
+    try:
+        resolved_workspace = workspace.resolve()
+        resolved_candidate = candidate.resolve()
+        resolved_output = (workspace / "output").resolve()
+    except OSError:
+        return None
+    if resolved_candidate == resolved_workspace or resolved_workspace not in resolved_candidate.parents:
+        return None
+    if resolved_output not in resolved_candidate.parents:
+        return None
+    try:
+        if not resolved_candidate.is_file() or resolved_candidate.stat().st_size == 0:
+            return None
+    except OSError:
+        return None
+    return relative_path
 
 
 def write_storyboard_temp(workspace: Path, content: str) -> Path:
@@ -351,9 +394,10 @@ async def list_projects(
 ) -> ProjectListResponse:
     """Lista todos los proyectos existentes."""
     repo = get_project_repo(request)
+    data_dir = get_data_dir(request)
     return ProjectListResponse(
         schema_version=SCHEMA_VERSION,
-        items=[project_to_dto(project) for project in repo.list()],
+        items=[project_to_dto(project, data_dir) for project in repo.list()],
     )
 
 
@@ -403,7 +447,7 @@ async def create_project(
     except Exception:
         repo.delete(project_id)
         raise
-    return project_to_dto(project)
+    return project_to_dto(project, get_data_dir(request))
 
 
 @router.get("/projects/{project_id}", response_model=Project)
@@ -414,7 +458,7 @@ async def get_project(
 ) -> Project:
     """Obtiene un proyecto con su storyboard actual o ``null``."""
     repo = get_project_repo(request)
-    return project_to_dto(require_project(repo, project_id))
+    return project_to_dto(require_project(repo, project_id), get_data_dir(request))
 
 
 @router.patch("/projects/{project_id}", response_model=Project)
@@ -461,11 +505,11 @@ async def update_project(
     storyboard = project.storyboard()
     if storyboard is None:
         if not update_fields:
-            return project_to_dto(project)
+            return project_to_dto(project, get_data_dir(request))
         updated = repo.update(project_id, **update_fields)
         if updated is None:
             raise _not_found_project(project_id)
-        return project_to_dto(updated)
+        return project_to_dto(updated, get_data_dir(request))
 
     has_changes = any(
         value is not None
@@ -535,7 +579,7 @@ async def update_project(
         update_fields=update_fields,
         rollback_update=rollback,
     )
-    return project_to_dto(updated)
+    return project_to_dto(updated, get_data_dir(request))
 
 
 @router.delete("/projects/{project_id}", status_code=204, response_class=Response)
@@ -606,7 +650,7 @@ async def import_project_script(
         },
         rollback_update=rollback,
     )
-    return project_to_dto(updated)
+    return project_to_dto(updated, get_data_dir(request))
 
 
 @router.post(
@@ -777,7 +821,7 @@ async def upload_project_cover(
     updated = repo.update(project_id, cover_image_path=filename)
     if updated is None:
         raise _not_found_project(project_id)
-    return project_to_dto(updated)
+    return project_to_dto(updated, get_data_dir(request))
 
 
 @router.delete("/projects/{project_id}/cover", response_model=Project)
@@ -794,7 +838,7 @@ async def delete_project_cover(
     updated = repo.update(project_id, cover_image_path=None)
     if updated is None:
         raise _not_found_project(project_id)
-    return project_to_dto(updated)
+    return project_to_dto(updated, get_data_dir(request))
 
 
 @router.get("/projects/{project_id}/media", response_class=FileResponse)
