@@ -1,7 +1,7 @@
 ---
 id: T-031
 titulo: Verificación en aislamiento/PATH limpio, E2E, cierre y desinstalación
-estado: en_revision
+estado: hecha
 prioridad: alta
 creada: 2026-12-27
 ---
