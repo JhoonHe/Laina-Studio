@@ -103,6 +103,17 @@ function updateJobProgress(
   };
 }
 
+function markJobRunning(jobs: Job[], jobId: string | null | undefined): Job[] {
+  if (!jobId) return jobs;
+  let changed = false;
+  const next = jobs.map((job) => {
+    if (job.id !== jobId || job.status === 'running') return job;
+    changed = true;
+    return { ...job, status: 'running' as const };
+  });
+  return changed ? next : jobs;
+}
+
 function markJobOomRetried(jobs: Job[], jobId: string | null | undefined): Job[] {
   if (!jobId) return jobs;
   let changed = false;
@@ -129,10 +140,15 @@ function applyEvent(state: StudioState, event: Event): StudioState {
 
   switch (event.type) {
     case 'job.created':
-    case 'job.started':
-    case 'job.phase_changed':
     case 'job.progress': {
       jobs = updateJobPhaseProgress(jobs, event);
+      jobProgressById = updateJobProgress(jobProgressById, event);
+      break;
+    }
+    case 'job.started':
+    case 'job.phase_changed': {
+      jobs = updateJobPhaseProgress(jobs, event);
+      jobs = markJobRunning(jobs, event.job_id);
       jobProgressById = updateJobProgress(jobProgressById, event);
       break;
     }

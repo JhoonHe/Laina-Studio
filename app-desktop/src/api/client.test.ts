@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Storyboard } from '../types/storyboard.generated';
 import { StudioApiClient } from './client';
 import { ApiClientError } from './errors';
 
 const BASE_URL = 'http://127.0.0.1:8765';
 const TOKEN = 'tok en?x';
+const SAMPLE_STORYBOARD = {
+  schema_version: '1.0.0',
+  id: 'storyboard-test',
+} as unknown as Storyboard;
 
 function createClient(): StudioApiClient {
   return new StudioApiClient({ baseUrl: BASE_URL, token: TOKEN });
@@ -93,6 +98,12 @@ describe('StudioApiClient', () => {
       path: '/projects/p1/script:generate',
     },
     {
+      name: 'importProjectScript',
+      call: (c) => c.importProjectScript('p1', SAMPLE_STORYBOARD),
+      method: 'POST',
+      path: '/projects/p1/script:import',
+    },
+    {
       name: 'listProjectScenes',
       call: (c) => c.listProjectScenes('p1'),
       method: 'GET',
@@ -141,6 +152,20 @@ describe('StudioApiClient', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(`${BASE_URL}${path}`);
     expect(init?.method ?? 'GET').toBe(method);
+  });
+
+  it('importProjectScript envía el storyboard como JSON con Bearer', async () => {
+    const fetchMock = stubFetch({ status: 200, body: {} });
+    const client = createClient();
+    await client.importProjectScript('p1', SAMPLE_STORYBOARD);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${BASE_URL}/projects/p1/script:import`);
+    expect(init?.method).toBe('POST');
+    expect(init?.body).toBe(JSON.stringify(SAMPLE_STORYBOARD));
+    const headers = init?.headers as Headers;
+    expect(headers.get('Authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(headers.get('Content-Type')).toBe('application/json');
   });
 
   it('deleteProject maneja 204 sin cuerpo', async () => {

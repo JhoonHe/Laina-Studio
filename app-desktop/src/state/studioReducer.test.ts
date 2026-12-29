@@ -139,6 +139,78 @@ describe('studioReducer', () => {
     expect(state.jobs[0].progress).toBe(0.6);
   });
 
+  it('job.started marca running al trabajo pendiente y actualiza fase y progreso', () => {
+    const withJob = studioReducer(initialStudioState, {
+      type: 'JOBS_SET',
+      jobs: [makeJob({ id: 'j1', status: 'pending', phase: 'queued', progress: 0 })],
+    });
+    const state = studioReducer(withJob, {
+      type: 'EVENT_RECEIVED',
+      event: makeEvent({
+        type: 'job.started',
+        seq: 1,
+        job_id: 'j1',
+        phase: 'script',
+        progress: 0.1,
+      }),
+    });
+    expect(state.jobs[0].status).toBe('running');
+    expect(state.jobs[0].phase).toBe('script');
+    expect(state.jobs[0].progress).toBe(0.1);
+    expect(state.jobProgressById['j1']).toMatchObject({
+      phase: 'script',
+      progress: 0.1,
+    });
+  });
+
+  it('job.phase_changed marca running al trabajo pendiente y actualiza fase y progreso', () => {
+    const withJob = studioReducer(initialStudioState, {
+      type: 'JOBS_SET',
+      jobs: [makeJob({ id: 'j1', status: 'pending', phase: 'queued', progress: 0 })],
+    });
+    const state = studioReducer(withJob, {
+      type: 'EVENT_RECEIVED',
+      event: makeEvent({
+        type: 'job.phase_changed',
+        seq: 1,
+        job_id: 'j1',
+        phase: 'tts',
+        progress: 0.35,
+      }),
+    });
+    expect(state.jobs[0].status).toBe('running');
+    expect(state.jobs[0].phase).toBe('tts');
+    expect(state.jobs[0].progress).toBe(0.35);
+    expect(state.jobProgressById['j1']).toMatchObject({
+      phase: 'tts',
+      progress: 0.35,
+    });
+  });
+
+  it('job.started no crea trabajos inexistentes y job.created conserva pending', () => {
+    const missing = studioReducer(initialStudioState, {
+      type: 'EVENT_RECEIVED',
+      event: makeEvent({ type: 'job.started', seq: 1, job_id: 'desconocido', phase: 'tts' }),
+    });
+    expect(missing.jobs).toEqual([]);
+
+    const withJob = studioReducer(initialStudioState, {
+      type: 'JOBS_SET',
+      jobs: [makeJob({ id: 'j1', status: 'pending', phase: 'queued', progress: 0 })],
+    });
+    const created = studioReducer(withJob, {
+      type: 'EVENT_RECEIVED',
+      event: makeEvent({
+        type: 'job.created',
+        seq: 2,
+        job_id: 'j1',
+        phase: 'queued',
+        progress: 0,
+      }),
+    });
+    expect(created.jobs[0].status).toBe('pending');
+  });
+
   it('job.progress guarda frame/total_frames/scene_id', () => {
     const state = studioReducer(initialStudioState, {
       type: 'EVENT_RECEIVED',

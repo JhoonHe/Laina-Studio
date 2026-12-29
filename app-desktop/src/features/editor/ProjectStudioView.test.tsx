@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogResponse, Project } from '../../api/client';
@@ -43,6 +43,7 @@ interface SetupOptions {
   jobs?: Job[];
   catalog?: CatalogResponse;
   patchError?: { status: number; body: unknown } | null;
+  scriptImportError?: { status: number; body: unknown } | null;
 }
 
 async function setupStudio(options: SetupOptions = {}) {
@@ -55,6 +56,7 @@ async function setupStudio(options: SetupOptions = {}) {
     scenes,
     jobs: options.jobs ?? [],
     patchError: options.patchError ?? null,
+    scriptImportError: options.scriptImportError ?? null,
     ...(options.catalog ? { catalog: options.catalog } : {}),
   });
   installFetchMock(router);
@@ -106,6 +108,116 @@ describe('ProjectStudioView — editor de guion, escenas y catálogo', () => {
     expect(await screen.findByText('Generación de guion encolada.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Generar guion' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Ejecutar flujo completo' })).toBeDisabled();
+  });
+
+  it('importa un guion manual pegado como JSON y muestra las escenas de inmediato', async () => {
+    const { router, user } = await setupStudio();
+    const importedScenes = [
+      makeScene({ id: 'scene-1', order: 0, onScreenText: 'Escena importada 1' }),
+      makeScene({
+        id: 'scene-2',
+        order: 1,
+        onScreenText: 'Escena importada 2',
+        narration: 'Narración importada dos',
+      }),
+    ];
+    const storyboard = makeStoryboard(importedScenes, {
+      id: 'storyboard-manual',
+      title: 'Guion importado',
+      topic: 'Tema importado',
+    });
+    const json = JSON.stringify(storyboard);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Importar guion manual' }),
+    ).toBeInTheDocument();
+    const textarea = screen.getByLabelText('Guion manual (JSON)');
+    fireEvent.change(textarea, { target: { value: json } });
+    await user.click(screen.getByRole('button', { name: 'Importar guion' }));
+
+    await waitFor(() => expect(router.scriptImportCalls).toHaveLength(1));
+    expect(router.scriptImportCalls[0].projectId).toBe('proj-1');
+    expect(router.scriptImportCalls[0].body).toEqual(storyboard);
+    expect(router.scriptGenerateCalls).toHaveLength(0);
+
+    const list = await screen.findByRole('list', { name: 'Lista de escenas' });
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('Escena importada 1');
+    expect(items[1]).toHaveTextContent('Escena importada 2');
+    expect(screen.getByRole('button', { name: 'Guion (script)' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Voz (tts)' })).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Flujo completo (full_pipeline)' }),
+    ).toBeEnabled();
+  });
+
+  it('muestra error local ante un JSON inválido sin llamar a la API', async () => {
+    const { router, user } = await setupStudio();
+
+    const textarea = await screen.findByLabelText('Guion manual (JSON)');
+    fireEvent.change(textarea, { target: { value: '{no es json' } });
+    await user.click(screen.getByRole('button', { name: 'Importar guion' }));
+
+    expect(await screen.findByText('JSON inválido')).toBeInTheDocument();
+    expect(
+      screen.getByText(/El texto no es un JSON válido/),
+    ).toBeInTheDocument();
+    expect(router.scriptImportCalls).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Generar guion' })).toBeInTheDocument();
+  });
+
+  it('muestra los errores 422 del backend al importar el guion', async () => {
+    const { router, user } = await setupStudio({
+      scriptImportError: {
+        status: 422,
+        body: {
+          schema_version: '1.0.0',
+          code: 'CATALOG_VALIDATION_ERROR',
+          message: 'El storyboard no cumple el catálogo visual.',
+          details: 'scenes[0].composition.template: plantilla inexistente',
+        },
+      },
+    });
+    const storyboard = makeStoryboard([makeScene({ id: 'scene-1', order: 0 })]);
+    const textarea = await screen.findByLabelText('Guion manual (JSON)');
+    fireEvent.change(textarea, { target: { value: JSON.stringify(storyboard) } });
+    await user.click(screen.getByRole('button', { name: 'Importar guion' }));
+
+    await waitFor(() => expect(router.scriptImportCalls).toHaveLength(1));
+    expect(await screen.findByText('CATALOG_VALIDATION_ERROR')).toBeInTheDocument();
+    expect(
+      screen.getByText('HTTP 422 · El storyboard no cumple el catálogo visual.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('scenes[0].composition.template: plantilla inexistente'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Lista de escenas' })).not.toBeInTheDocument();
+  });
+
+  it('muestra 422 VALIDATION_ERROR al importar un guion que no cumple el esquema', async () => {
+    const { router, user } = await setupStudio({
+      scriptImportError: {
+        status: 422,
+        body: {
+          schema_version: '1.0.0',
+          code: 'VALIDATION_ERROR',
+          message: 'La solicitud no cumple el esquema esperado.',
+          details: 'title: Field required',
+        },
+      },
+    });
+    const textarea = await screen.findByLabelText('Guion manual (JSON)');
+    fireEvent.change(textarea, { target: { value: '{"schema_version":"1.0.0"}' } });
+    await user.click(screen.getByRole('button', { name: 'Importar guion' }));
+
+    await waitFor(() => expect(router.scriptImportCalls).toHaveLength(1));
+    expect(
+      await screen.findByText('No se pudo importar el guion (VALIDATION_ERROR)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('La solicitud no cumple el esquema esperado.'),
+    ).toBeInTheDocument();
   });
 
   it('sin storyboard encola full_pipeline por POST /jobs', async () => {

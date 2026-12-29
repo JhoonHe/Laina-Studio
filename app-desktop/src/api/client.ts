@@ -1,6 +1,6 @@
 import type { components, operations } from '../types/api.generated';
 import type { Job } from '../types/job.generated';
-import type { Scene } from '../types/storyboard.generated';
+import type { Scene, Storyboard } from '../types/storyboard.generated';
 import { ApiClientError } from './errors';
 
 type Schemas = components['schemas'];
@@ -157,6 +157,16 @@ export class StudioApiClient {
       method: 'POST',
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+  }
+
+  importProjectScript(projectId: string, storyboard: Storyboard): Promise<Project> {
+    return this.request<Project>(
+      `/projects/${encodeURIComponent(projectId)}/script:import`,
+      {
+        method: 'POST',
+        body: JSON.stringify(storyboard),
+      },
+    );
   }
 
   listProjectScenes(projectId: string): Promise<SceneListResponse> {

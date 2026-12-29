@@ -3,9 +3,10 @@ import type { CatalogResponse, GenerateScriptRequest, Project } from '../../api/
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { StatusBadge } from '../../components/StatusBadge';
 import type { JobType } from '../../types/job.generated';
-import type { Scene, StylePackId } from '../../types/storyboard.generated';
+import type { Scene, Storyboard, StylePackId } from '../../types/storyboard.generated';
 import { parseCatalog } from './catalog';
 import { describeApiError, type EditorErrorInfo } from './errors';
+import { ManualScriptImport } from './ManualScriptImport';
 
 export interface SceneListPanelProps {
   project: Project;
@@ -16,6 +17,7 @@ export interface SceneListPanelProps {
   activeJob: boolean;
   onSelectScene: (sceneId: string) => void;
   onGenerateScript: (request: GenerateScriptRequest) => Promise<void>;
+  onImportScript: (storyboard: Storyboard) => Promise<void>;
   onRunJob: (type: JobType) => Promise<void>;
 }
 
@@ -45,6 +47,7 @@ export function SceneListPanel({
   activeJob,
   onSelectScene,
   onGenerateScript,
+  onImportScript,
   onRunJob,
 }: SceneListPanelProps) {
   const visualCatalog = useMemo(() => parseCatalog(catalog), [catalog]);
@@ -245,6 +248,11 @@ export function SceneListPanel({
           >
             Ejecutar flujo completo
           </button>
+
+          <ManualScriptImport
+            disabled={submitting || activeJob}
+            onImport={onImportScript}
+          />
         </div>
       ) : (
         <div className="mt-4 space-y-4">

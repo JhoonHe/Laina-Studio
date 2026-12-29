@@ -4,6 +4,7 @@ Implementa las operaciones del tag ``Projects`` de ``contracts/openapi.yaml``:
 
 - ``GET /projects``, ``POST /projects``, ``GET/PATCH/DELETE /projects/{project_id}``
 - ``POST /projects/{project_id}/script:generate``
+- ``POST /projects/{project_id}/script:import``
 
 Cada proyecto gestiona su workspace en
 ``<LAINA_DATA_DIR>/projects/<project_id>/``. El storyboard se persiste de forma
@@ -533,6 +534,53 @@ async def delete_project(
 
 
 @router.post(
+    "/projects/{project_id}/script:import",
+    response_model=Project,
+)
+async def import_project_script(
+    project_id: str,
+    request: Request,
+    payload: Storyboard = Body(...),
+    _token: str = Depends(require_session_token),
+) -> Project:
+    """Importa manualmente un storyboard ya validado y lo persiste de forma atómica."""
+    project_repo = get_project_repo(request)
+    project = require_project(project_repo, project_id)
+    job_repo = get_job_repo(request)
+    if job_repo.has_active_job(project_id):
+        raise APIError(
+            409,
+            "CONFLICT",
+            "El proyecto ya tiene un trabajo activo.",
+            f"project_id={project_id}",
+        )
+
+    catalog = load_catalog(request)
+    CatalogValidator(catalog).validate_storyboard(payload)
+
+    workspace = project_workspace(request, project_id)
+    rollback = {
+        "title": project.title,
+        "topic": project.topic,
+        "status": project.status,
+        "storyboard_json": project.storyboard_json,
+    }
+    updated = persist_storyboard_update(
+        repo=project_repo,
+        project_id=project_id,
+        workspace=workspace,
+        new_storyboard_json=payload.model_dump_json(),
+        update_fields={
+            "title": payload.title,
+            "topic": payload.topic,
+            "status": "ready",
+        },
+        rollback_update=rollback,
+    )
+    return project_to_dto(updated)
+
+
+@router.post(
     "/projects/{project_id}/script:generate",
     status_code=202,
     response_model=Job,
@@ -603,6 +651,7 @@ __all__ = [
     "get_job_repo",
     "get_project",
     "get_project_repo",
+    "import_project_script",
     "invalidate_scene_artifacts",
     "list_projects",
     "load_catalog",

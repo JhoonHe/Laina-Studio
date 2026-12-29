@@ -10,6 +10,7 @@ el contrato ``Storyboard`` y ``CatalogValidator`` antes de devolverlo.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -292,6 +293,7 @@ class GeminiScriptProvider:
         validator: CatalogValidator | None = None,
         client: Any | None = None,
         settings: Settings | None = None,
+        timeout_sec: float | None = None,
     ) -> None:
         cfg = settings if settings is not None else Settings()
         resolved_key = api_key or (
@@ -302,6 +304,12 @@ class GeminiScriptProvider:
         self._api_key: str | None = resolved_key.strip() if resolved_key else None
         resolved_model = model or cfg.laina_gemini_model
         self._model: str | None = resolved_model.strip() if resolved_model else None
+        resolved_timeout = (
+            timeout_sec if timeout_sec is not None else cfg.laina_gemini_timeout_sec
+        )
+        self._timeout_sec = float(resolved_timeout)
+        if self._timeout_sec <= 0:
+            raise ValueError("El timeout de Gemini debe ser mayor que 0 segundos.")
         self._client = client
 
         self._catalog_path = (
@@ -320,6 +328,11 @@ class GeminiScriptProvider:
         """ID de modelo resuelto desde ``LAINA_GEMINI_MODEL`` o el constructor."""
         return self._model
 
+    @property
+    def timeout_sec(self) -> float:
+        """Timeout por petición resuelto desde ``LAINA_GEMINI_TIMEOUT_SEC``."""
+        return self._timeout_sec
+
     async def generate(self, *, topic: str) -> Storyboard:
         """Genera y valida un ``Storyboard`` para el tema indicado."""
         if not self._model:
@@ -335,7 +348,11 @@ class GeminiScriptProvider:
                     "Falta configurar la clave de API en GEMINI_API_KEY.",
                     code="SCRIPT_CONFIG_ERROR",
                 )
-            self._client = client = genai.Client(api_key=self._api_key)
+            timeout_ms = max(1, int(round(self._timeout_sec * 1000)))
+            self._client = client = genai.Client(
+                api_key=self._api_key,
+                http_options=types.HttpOptions(timeout=timeout_ms),
+            )
 
         config = types.GenerateContentConfig(
             system_instruction=self._system_instruction,
@@ -345,11 +362,24 @@ class GeminiScriptProvider:
         )
 
         try:
-            response = await client.aio.models.generate_content(
-                model=self._model,
-                contents=self._build_user_prompt(topic),
-                config=config,
+            response = await asyncio.wait_for(
+                client.aio.models.generate_content(
+                    model=self._model,
+                    contents=self._build_user_prompt(topic),
+                    config=config,
+                ),
+                timeout=self._timeout_sec,
             )
+        except (asyncio.TimeoutError, TimeoutError) as exc:
+            detail = self._sanitize(
+                f"timeout_sec={self._timeout_sec:g}; {type(exc).__name__}"
+            )
+            raise ScriptGenerationError(
+                "Gemini no respondió dentro del timeout configurado "
+                f"({self._timeout_sec:g} s).",
+                code="SCRIPT_TIMEOUT",
+                details=detail,
+            ) from exc
         except genai_errors.APIError as exc:
             status_code = getattr(exc, "code", None)
             raw_detail = getattr(exc, "message", None) or str(exc)

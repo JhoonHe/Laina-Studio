@@ -3,7 +3,7 @@ import type { GenerateScriptRequest, Project } from '../../api/client';
 import { ErrorBanner } from '../../components/ErrorBanner';
 import { useStudio } from '../../state/StudioContext';
 import type { JobType } from '../../types/job.generated';
-import type { Scene } from '../../types/storyboard.generated';
+import type { Scene, Storyboard } from '../../types/storyboard.generated';
 import { JobQueuePanel } from '../jobs/JobQueuePanel';
 import { PreviewPanel } from '../preview/PreviewPanel';
 import { isSceneDirty } from './catalog';
@@ -147,6 +147,27 @@ export function ProjectStudioView({ preview, jobQueue }: ProjectStudioViewProps 
     dispatch({ type: 'JOB_UPSERT', job });
   }
 
+  async function handleImportScript(storyboard: Storyboard) {
+    if (!client || !project) {
+      throw new Error('El motor local aún no está disponible.');
+    }
+    const imported = await client.importProjectScript(project.id, storyboard);
+    dispatch({ type: 'ACTIVE_PROJECT_SET', project: imported });
+    dispatch({
+      type: 'PROJECTS_SET',
+      projects: state.projects.some((item) => item.id === imported.id)
+        ? state.projects.map((item) => (item.id === imported.id ? imported : item))
+        : [...state.projects, imported],
+    });
+    setDraftScene(null);
+    setScenesError(null);
+    setScenes(
+      imported.storyboard
+        ? sortScenes(imported.storyboard.scenes as unknown as Scene[])
+        : [],
+    );
+  }
+
   async function handleRunJob(type: JobType) {
     if (!client || !project) {
       throw new Error('El motor local aún no está disponible.');
@@ -194,6 +215,7 @@ export function ProjectStudioView({ preview, jobQueue }: ProjectStudioViewProps 
             activeJob={activeJob}
             onSelectScene={handleSelectScene}
             onGenerateScript={handleGenerateScript}
+            onImportScript={handleImportScript}
             onRunJob={handleRunJob}
           />
         </aside>

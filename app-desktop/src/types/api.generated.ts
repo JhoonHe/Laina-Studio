@@ -116,6 +116,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/script:import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Importa y persiste un guion manual en JSON validado contra el contrato y el catálogo
+         * @description Valida el cuerpo como `Storyboard` (`storyboard.schema.json`) y contra `render/src/remotion/catalog.json`, persiste el storyboard y deja el proyecto en estado `ready` sincronizando `title` y `topic`. No invoca Gemini ni encola la fase `script`; el `full_pipeline` posterior omite `script` y ejecuta `tts → transcribe → render`.
+         */
+        post: operations["importProjectScript"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/media": {
         parameters: {
             query?: never;
@@ -1385,6 +1407,37 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    importProjectScript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["storyboard.schema"];
+            };
+        };
+        responses: {
+            /** @description Proyecto con el storyboard importado ya persistido */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
         };
     };
     getProjectMedia: {

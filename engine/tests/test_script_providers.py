@@ -5,15 +5,19 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from google.genai import errors as genai_errors
+from google.genai import types
+from pydantic import ValidationError
 
 from engine.core.catalog_validator import CatalogValidator
 from engine.core.errors import CatalogValidationError
 from engine.core.models.storyboard import Storyboard
+from engine.providers import script_gemini as script_gemini_module
 from engine.providers.script_gemini import GeminiScriptProvider, ScriptGenerationError
 from engine.providers.script_mock import MockScriptProvider
 
@@ -59,6 +63,25 @@ class FakeClient:
     def __init__(self, response: Any = None, error: Exception | None = None) -> None:
         self.models = FakeModels(response=response, error=error)
         self.aio = FakeAio(self.models)
+
+    @property
+    def calls(self) -> list[dict[str, Any]]:
+        return self.models.calls
+
+
+class HangingModels:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def generate_content(self, **kwargs: Any) -> Any:
+        self.calls.append(kwargs)
+        await asyncio.Event().wait()
+
+
+class HangingClient:
+    def __init__(self) -> None:
+        self.models = HangingModels()
+        self.aio = FakeAio(self.models)  # type: ignore[arg-type]
 
     @property
     def calls(self) -> list[dict[str, Any]]:
@@ -253,3 +276,67 @@ def test_gemini_wraps_api_errors_and_never_leaks_api_key(
     assert "429" in str(error)
     assert "super-secret-api-key" not in str(error)
     assert "super-secret-api-key" not in (error.details or "")
+
+
+def test_gemini_timeout_cuts_hanging_client_and_never_leaks_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "super-secret-api-key")
+    monkeypatch.setenv("LAINA_GEMINI_MODEL", "gemini-flash-test-id")
+    client = HangingClient()
+    provider = GeminiScriptProvider(client=client, timeout_sec=0.05)
+
+    started = time.monotonic()
+    with pytest.raises(ScriptGenerationError) as exc:
+        run(provider.generate(topic=TOPIC))
+    elapsed = time.monotonic() - started
+
+    error = exc.value
+    assert error.code == "SCRIPT_TIMEOUT"
+    assert "timeout" in str(error).lower()
+    assert elapsed < 2.0
+    assert len(client.calls) == 1
+    assert "super-secret-api-key" not in str(error)
+    assert "super-secret-api-key" not in (error.details or "")
+
+
+def test_gemini_reads_timeout_from_env_and_passes_http_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    monkeypatch.setenv("LAINA_GEMINI_MODEL", "gemini-flash-test-id")
+    monkeypatch.setenv("LAINA_GEMINI_TIMEOUT_SEC", "45")
+    payload = valid_storyboard_dict(TOPIC)
+    fake_client = FakeClient(response=FakeResponse(parsed=payload))
+    captured: dict[str, Any] = {}
+
+    def fake_client_factory(**kwargs: Any) -> FakeClient:
+        captured.update(kwargs)
+        return fake_client
+
+    monkeypatch.setattr(script_gemini_module.genai, "Client", fake_client_factory)
+
+    provider = GeminiScriptProvider()
+    assert provider.timeout_sec == 45.0
+    storyboard = run(provider.generate(topic=TOPIC))
+    assert storyboard.id == payload["id"]
+    assert captured["api_key"] == "test-api-key"
+    http_options = captured["http_options"]
+    assert isinstance(http_options, types.HttpOptions)
+    assert http_options.timeout == 45000
+
+
+def test_gemini_timeout_defaults_and_rejects_non_positive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-api-key")
+    monkeypatch.setenv("LAINA_GEMINI_MODEL", "gemini-flash-test-id")
+    monkeypatch.delenv("LAINA_GEMINI_TIMEOUT_SEC", raising=False)
+    client = FakeClient(response=FakeResponse(parsed=valid_storyboard_dict(TOPIC)))
+
+    provider = GeminiScriptProvider(client=client)
+    assert provider.timeout_sec == 90.0
+
+    monkeypatch.setenv("LAINA_GEMINI_TIMEOUT_SEC", "0")
+    with pytest.raises(ValidationError):
+        GeminiScriptProvider(client=client)

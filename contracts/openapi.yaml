@@ -205,6 +205,43 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /projects/{project_id}/script:import:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      tags: [Projects]
+      summary: Importa y persiste un guion manual en JSON validado contra el contrato y el catálogo
+      description: >
+        Valida el cuerpo como `Storyboard` (`storyboard.schema.json`) y contra
+        `render/src/remotion/catalog.json`, persiste el storyboard y deja el
+        proyecto en estado `ready` sincronizando `title` y `topic`. No invoca
+        Gemini ni encola la fase `script`; el `full_pipeline` posterior omite
+        `script` y ejecuta `tts → transcribe → render`.
+      operationId: importProjectScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./storyboard.schema.json"
+      responses:
+        "200":
+          description: Proyecto con el storyboard importado ya persistido
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /projects/{project_id}/media:
     parameters:
       - $ref: "#/components/parameters/ProjectId"

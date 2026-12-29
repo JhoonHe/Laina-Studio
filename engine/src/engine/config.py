@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     # Proveedor de guion (Gemini Flash): nunca se fija un modelo en código.
     laina_gemini_model: str | None = None
     gemini_api_key: SecretStr | None = None
+    laina_gemini_timeout_sec: float = Field(default=90.0, gt=0)
 
     # Servidor local: puerto loopback y token de sesión generado por Tauri/Rust.
     laina_engine_port: int = Field(default=8765, ge=0, le=65535)

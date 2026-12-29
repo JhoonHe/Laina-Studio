@@ -17,7 +17,7 @@ from engine.api.routes import projects as projects_routes
 from engine.api.schemas import ErrorResponse, Project, ProjectListResponse, SceneListResponse
 from engine.config import Settings, clear_settings_cache
 from engine.core.hashing import hash_audio
-from engine.core.models.job import Job, JobStatus, JobType
+from engine.core.models.job import Job, JobPhase, JobStatus, JobType
 from engine.core.models.storyboard import (
     CaptionWord,
     SceneAudio,
@@ -25,6 +25,7 @@ from engine.core.models.storyboard import (
     VoiceConfig,
 )
 from engine.providers.script_mock import MockScriptProvider
+from engine.workers.job_worker import JobWorker
 
 TOKEN = "token-t013-proyectos-escenas"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
@@ -545,6 +546,130 @@ def test_delete_project_conflict_with_active_job_and_cascade(tmp_path: Path) -> 
 
 
 # -- Encolado: script:generate y regenerate -------------------------------
+
+
+def test_import_project_script_persists_storyboard_and_unlocks_pipeline(
+    tmp_path: Path,
+) -> None:
+    app = make_app(tmp_path)
+    with TestClient(app) as client:
+        project = create_project(client)
+        project_id = project["id"]
+        storyboard = make_storyboard("Tema importado para el guion manual")
+        payload = storyboard.model_dump(mode="json")
+
+        response = client.post(
+            f"/projects/{project_id}/script:import",
+            json=payload,
+            headers=HEADERS,
+        )
+        assert response.status_code == 200, response.text
+        imported = Project.model_validate(response.json())
+        assert imported.status == "ready"
+        assert imported.title == storyboard.title
+        assert imported.topic == storyboard.topic
+        assert imported.storyboard is not None
+        assert imported.storyboard.id == storyboard.id
+
+        stored = app.state.project_repo.get(project_id)
+        assert stored is not None
+        assert stored.status == "ready"
+        assert stored.title == storyboard.title
+        assert stored.topic == storyboard.topic
+
+        workspace = workspace_dir(app, project_id)
+        disk_storyboard = Storyboard.model_validate_json(
+            (workspace / "storyboard.json").read_text(encoding="utf-8")
+        )
+        assert disk_storyboard.id == storyboard.id
+        assert not list(workspace.glob("*.tmp"))
+
+        scenes_response = client.get(
+            f"/projects/{project_id}/scenes", headers=HEADERS
+        )
+        assert scenes_response.status_code == 200, scenes_response.text
+        listed = SceneListResponse.model_validate(scenes_response.json())
+        assert [scene.id for scene in listed.items] == [
+            scene.id for scene in storyboard.scenes
+        ]
+
+        job_response = client.post(
+            "/jobs",
+            json={"project_id": project_id, "type": "full_pipeline"},
+            headers=HEADERS,
+        )
+        assert job_response.status_code == 202, job_response.text
+        job = Job.model_validate(job_response.json())
+        assert job.type is JobType.full_pipeline
+        stored_job = app.state.job_repo.get(job.id)
+        assert stored_job is not None
+        phases, _ = JobWorker._resolve_phases(
+            JobType.full_pipeline,
+            stored.storyboard(),
+            stored_job.payload() or {},
+        )
+        assert phases == [JobPhase.tts, JobPhase.transcribe, JobPhase.render]
+        assert JobPhase.script not in phases
+
+
+def test_import_project_script_validates_auth_schema_catalog_not_found_and_conflict(
+    tmp_path: Path,
+) -> None:
+    app = make_app(tmp_path)
+    with TestClient(app) as client:
+        project = create_project(client)
+        project_id = project["id"]
+        valid = make_storyboard().model_dump(mode="json")
+
+        unauth = client.post(f"/projects/{project_id}/script:import", json=valid)
+        assert unauth.status_code == 401
+        assert ErrorResponse.model_validate(unauth.json()).code == UNAUTHORIZED_CODE
+
+        missing = client.post(
+            "/projects/no-existe/script:import",
+            json=valid,
+            headers=HEADERS,
+        )
+        assert missing.status_code == 404
+        assert ErrorResponse.model_validate(missing.json()).code == "NOT_FOUND"
+
+        invalid_schema = json.loads(json.dumps(valid))
+        invalid_schema.pop("title")
+        schema_error = client.post(
+            f"/projects/{project_id}/script:import",
+            json=invalid_schema,
+            headers=HEADERS,
+        )
+        assert schema_error.status_code == 422
+        assert ErrorResponse.model_validate(schema_error.json()).code == "VALIDATION_ERROR"
+
+        invalid_catalog = json.loads(json.dumps(valid))
+        invalid_catalog["scenes"][0]["composition"]["template"] = "plantilla-inexistente"
+        catalog_error = client.post(
+            f"/projects/{project_id}/script:import",
+            json=invalid_catalog,
+            headers=HEADERS,
+        )
+        assert catalog_error.status_code == 422
+        error = ErrorResponse.model_validate(catalog_error.json())
+        assert error.code == "CATALOG_VALIDATION_ERROR"
+        assert "plantilla-inexistente" in (error.details or "")
+
+        stored = app.state.project_repo.get(project_id)
+        assert stored is not None
+        assert stored.status == "draft"
+        assert stored.storyboard_json is None
+        assert not (workspace_dir(app, project_id) / "storyboard.json").exists()
+
+        job = app.state.job_repo.enqueue(project_id, JobType.script)
+        conflict = client.post(
+            f"/projects/{project_id}/script:import",
+            json=valid,
+            headers=HEADERS,
+        )
+        assert conflict.status_code == 409
+        assert ErrorResponse.model_validate(conflict.json()).code == "CONFLICT"
+        app.state.job_repo.mark_cancelled(job.id)
 
 
 def test_script_generate_enqueues_job_emits_event_and_wakes_worker(tmp_path: Path) -> None:

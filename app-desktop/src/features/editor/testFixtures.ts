@@ -217,8 +217,10 @@ export interface MockRouterState {
   catalog: CatalogResponse;
   scenes: Scene[];
   patchError: { status: number; body: unknown } | null;
+  scriptImportError: { status: number; body: unknown } | null;
   patchCalls: Array<{ projectId: string; sceneId: string; body: Record<string, unknown> }>;
   scriptGenerateCalls: Array<{ projectId: string; body: Record<string, unknown> }>;
+  scriptImportCalls: Array<{ projectId: string; body: unknown }>;
   createJobCalls: Array<{ body: Record<string, unknown> }>;
   regenerateCalls: Array<{ projectId: string; sceneId: string; body: Record<string, unknown> }>;
   jobCounter: number;
@@ -231,8 +233,10 @@ export function createRouterState(overrides: Partial<MockRouterState> = {}): Moc
     catalog: TEST_CATALOG,
     scenes: [],
     patchError: null,
+    scriptImportError: null,
     patchCalls: [],
     scriptGenerateCalls: [],
+    scriptImportCalls: [],
     createJobCalls: [],
     regenerateCalls: [],
     jobCounter: 0,
@@ -312,6 +316,45 @@ export function installFetchMock(state: MockRouterState) {
         state.scriptGenerateCalls.push({ projectId, body: body ?? {} });
         const job = enqueueJob(state, { project_id: projectId, type: 'script' });
         return jsonResponse(202, job);
+      }
+
+      const scriptImportMatch = /^\/projects\/([^/]+)\/script:import$/.exec(path);
+      if (method === 'POST' && scriptImportMatch) {
+        const projectId = decodeURIComponent(scriptImportMatch[1]);
+        state.scriptImportCalls.push({ projectId, body });
+        if (state.scriptImportError) {
+          return jsonResponse(
+            state.scriptImportError.status,
+            state.scriptImportError.body,
+          );
+        }
+        const existing = state.projects.find((item) => item.id === projectId);
+        if (!existing) {
+          return errorResponse(404, 'NOT_FOUND', 'Proyecto no encontrado.', null);
+        }
+        const importedStoryboard = body as unknown as Storyboard;
+        const importedScenes = Array.isArray(importedStoryboard?.scenes)
+          ? (importedStoryboard.scenes as unknown as Scene[])
+          : [];
+        state.scenes = [...importedScenes].sort((a, b) => a.order - b.order);
+        const updated: Project = {
+          ...existing,
+          title:
+            typeof importedStoryboard?.title === 'string'
+              ? importedStoryboard.title
+              : existing.title,
+          topic:
+            typeof importedStoryboard?.topic === 'string'
+              ? importedStoryboard.topic
+              : existing.topic,
+          status: 'ready',
+          storyboard: importedStoryboard as unknown as Project['storyboard'],
+          updated_at: '2026-12-26T10:05:00.000Z',
+        };
+        state.projects = state.projects.map((item) =>
+          item.id === projectId ? updated : item,
+        );
+        return jsonResponse(200, updated);
       }
 
       const scenesMatch = /^\/projects\/([^/]+)\/scenes$/.exec(path);

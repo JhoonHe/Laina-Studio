@@ -54,7 +54,7 @@ from engine.config import Settings, clear_settings_cache
 from engine.core.catalog_validator import CatalogValidator
 from engine.core.hashing import hash_audio
 from engine.core.models.event import Event
-from engine.core.models.job import Job
+from engine.core.models.job import Job, JobPhase, JobType
 from engine.core.models.storyboard import (
     CaptionWord,
     Scene,
@@ -63,6 +63,7 @@ from engine.core.models.storyboard import (
 )
 from engine.core.pipeline import Pipeline
 from engine.providers.script_mock import MockScriptProvider
+from engine.workers.job_worker import JobWorker
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS_DIR = REPO_ROOT / "contracts"
@@ -1912,6 +1913,111 @@ def test_openapi_endpoints_status_codes_and_closed_payloads(
         assert (
             client.post(
                 f"/jobs/{script_job['id']}/cancel", headers=HEADERS
+            ).status_code
+            == 200
+        )
+
+        # -- Importación manual de guion (script:import) ----------------------
+        script_import_path = "/projects/{project_id}/script:import"
+        import_payload = make_storyboard().model_dump(mode="json")
+        validate_openapi_request(import_payload, script_import_path, "post")
+
+        import_unauthorized = client.post(
+            f"/projects/{project_id}/script:import", json=import_payload
+        )
+        assert import_unauthorized.status_code == 401
+        check(import_unauthorized, script_import_path, "post")
+
+        import_missing = client.post(
+            "/projects/no-existe/script:import", json=import_payload, headers=HEADERS
+        )
+        assert import_missing.status_code == 404
+        check(import_missing, script_import_path, "post")
+
+        invalid_import_schema = json.loads(json.dumps(import_payload))
+        invalid_import_schema.pop("title")
+        import_schema_error = client.post(
+            f"/projects/{project_id}/script:import",
+            json=invalid_import_schema,
+            headers=HEADERS,
+        )
+        assert import_schema_error.status_code == 422
+        assert (
+            check(import_schema_error, script_import_path, "post")["code"]
+            == "VALIDATION_ERROR"
+        )
+
+        invalid_import_catalog = json.loads(json.dumps(import_payload))
+        invalid_import_catalog["scenes"][0]["composition"]["template"] = (
+            "plantilla-inexistente"
+        )
+        import_catalog_error = client.post(
+            f"/projects/{project_id}/script:import",
+            json=invalid_import_catalog,
+            headers=HEADERS,
+        )
+        assert import_catalog_error.status_code == 422
+        assert (
+            check(import_catalog_error, script_import_path, "post")["code"]
+            == "CATALOG_VALIDATION_ERROR"
+        )
+
+        imported_response = client.post(
+            f"/projects/{project_id}/script:import",
+            json=import_payload,
+            headers=HEADERS,
+        )
+        assert imported_response.status_code == 200
+        imported = check(imported_response, script_import_path, "post")
+        assert imported["status"] == "ready"
+        assert imported["title"] == import_payload["title"]
+        assert imported["topic"] == import_payload["topic"]
+        assert imported["storyboard"]["id"] == import_payload["id"]
+
+        import_conflict_job = client.post(
+            "/jobs",
+            json={"project_id": project_id, "type": "script"},
+            headers=HEADERS,
+        )
+        assert import_conflict_job.status_code == 202
+        check(import_conflict_job, "/jobs", "post")
+        import_conflict = client.post(
+            f"/projects/{project_id}/script:import",
+            json=import_payload,
+            headers=HEADERS,
+        )
+        assert import_conflict.status_code == 409
+        assert check(import_conflict, script_import_path, "post")["code"] == "CONFLICT"
+        assert (
+            client.post(
+                f"/jobs/{import_conflict_job.json()['id']}/cancel", headers=HEADERS
+            ).status_code
+            == 200
+        )
+
+        pipeline_job_response = client.post(
+            "/jobs",
+            json={"project_id": project_id, "type": "full_pipeline"},
+            headers=HEADERS,
+        )
+        assert pipeline_job_response.status_code == 202
+        pipeline_job = check(pipeline_job_response, "/jobs", "post")
+        stored_project = app.state.project_repo.get(project_id)
+        stored_pipeline_job = app.state.job_repo.get(pipeline_job["id"])
+        assert stored_project is not None and stored_pipeline_job is not None
+        pipeline_phases, _ = JobWorker._resolve_phases(
+            JobType.full_pipeline,
+            stored_project.storyboard(),
+            stored_pipeline_job.payload() or {},
+        )
+        assert pipeline_phases == [
+            JobPhase.tts,
+            JobPhase.transcribe,
+            JobPhase.render,
+        ]
+        assert (
+            client.post(
+                f"/jobs/{pipeline_job['id']}/cancel", headers=HEADERS
             ).status_code
             == 200
         )
