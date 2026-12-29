@@ -741,7 +741,7 @@ describe('E2E Fase 3 — Frontend ↔ motor FastAPI real', () => {
         ]);
 
         // 7) Eventos reales por /ws/events visibles en la UI.
-        const eventLogButton = screen.getByRole('button', { name: 'Ver log de eventos' });
+        const eventLogButton = screen.getByRole('button', { name: /Ver log de eventos/i });
         await user.click(eventLogButton);
         const logDialog = await screen.findByRole('dialog', { name: 'Log de eventos' });
         await waitFor(() => {
